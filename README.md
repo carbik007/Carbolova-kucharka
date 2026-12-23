@@ -36,3 +36,8 @@ Gradle 8.9, JDK 17, Android SDK 35. Do GitHub Actions Secrets uložte KEYSTORE_B
 - Více nezávislých pojmenovaných minutek s pauzou a pokračováním; pro upozornění na pozadí povolte oznámení a přesné budíky. Po restartu telefonu nejsou budíky automaticky obnovené až do spuštění aplikace.
 - Co mám doma? Orientační shoda názvů surovin v uložených receptech, včetně českých tvarů slov; množství se neposuzuje.
 - Jednoduchá hlavní obrazovka s velkými tlačítky, volitelná v nastavení.
+
+## 1.0.7
+- Dědeček v úvodní animaci mrkne pravým okem; délka zůstává 2,4 s.
+- Volba nevypínat displej při zobrazeném receptu nebo originální fotografii. Režim vaření zůstává rozsvícený jako dříve, ostatní obrazovky respektují časový limit telefonu.
+- Experimentální OCR rukopisu se zvýrazněním kontrastu a modrého inkoustu; používá stávající lokální rozpoznávač, nikoli specializovaný model rukopisu. U spojitého písma nelze zaručit čitelnost. Originál se nemění, výsledek se před vložením kontroluje.
