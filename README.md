@@ -41,3 +41,7 @@ Gradle 8.9, JDK 17, Android SDK 35. Do GitHub Actions Secrets uložte KEYSTORE_B
 - Dědeček v úvodní animaci mrkne pravým okem; délka zůstává 2,4 s.
 - Volba nevypínat displej při zobrazeném receptu nebo originální fotografii. Režim vaření zůstává rozsvícený jako dříve, ostatní obrazovky respektují časový limit telefonu.
 - Experimentální OCR rukopisu se zvýrazněním kontrastu a modrého inkoustu; používá stávající lokální rozpoznávač, nikoli specializovaný model rukopisu. U spojitého písma nelze zaručit čitelnost. Originál se nemění, výsledek se před vložením kontroluje.
+
+## 1.0.8
+- Celoplošné zobrazení originálu receptu, zvětšení do 6× dvěma prsty, dvojitým klepnutím nebo tlačítky, posun a návrat na celou fotografii. Nové originály mají rozlišení až 3200 px na delší straně.
+- Přepis bez API: uživatel může sdílet nebo uložit fotografii, přepsat ji v Google Lens či ChatGPT, zkopírovat výsledek a vložit jej do formuláře. Externí službu vybírá a používá uživatel; aplikace nic automaticky neodesílá. Stávající offline OCR zůstává.

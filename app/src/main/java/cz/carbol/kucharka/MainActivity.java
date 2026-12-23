@@ -54,7 +54,7 @@ public class MainActivity extends Activity {
         getTheme().applyStyle(style,true);
         getWindow().setStatusBarColor(CREAM);getWindow().setNavigationBarColor(GREEN);
     }
-    static final int PHOTO=101, CAMERA=102, BACKUP=103, RESTORE=104, PDF=105, VOICE=106;
+    static final int PHOTO=101, CAMERA=102, BACKUP=103, RESTORE=104, PDF=105, VOICE=106, SAVE_ORIGINAL=108;
     static final String REPO="https://github.com/carbik007/Carbolova-kucharka", API="https://api.github.com/repos/carbik007/Carbolova-kucharka/releases/latest";
     final String[] categories={"Polévky","Hlavní jídla","Moučníky","Saláty","Zavařování","Pečivo","Ostatní"};
     JSONArray recipes=new JSONArray();
@@ -83,6 +83,7 @@ public class MainActivity extends Activity {
     private static final long INTRO_MS=2400;
     private final Handler introHandler=new Handler(Looper.getMainLooper());
     private boolean introShowing;
+    private File draftStateFile;
     private android.animation.AnimatorSet introAnimation;
     private final Runnable finishIntroTask=this::finishIntro;
     @Override public void onCreate(Bundle b){
@@ -91,9 +92,9 @@ public class MainActivity extends Activity {
         fontSize=Math.max(0,Math.min(2,getPreferences(0).getInt("fontSize",0)));
         sortMode=Math.max(0,Math.min(3,getPreferences(0).getInt("sortMode",0)));
         loadShopping();load();KitchenTimers.channel(this);
-        if(b!=null && b.containsKey("draft")){
-            try{edit(new JSONObject(b.getString("draft")));captureOriginal=b.getBoolean("captureOriginal",true);voiceTarget=b.getInt("voiceTarget",0);String p=b.getString("cameraFile");if(p!=null)cameraFile=new File(p);}
-            catch(Exception e){home();}
+        if(b!=null && (b.containsKey("draft")||b.containsKey("draftFile"))){
+            try{JSONObject restored;if(b.containsKey("draftFile")){String filename=b.getString("draftFile","");if(!filename.matches("draft-[a-zA-Z0-9-]+[.]json"))throw new IOException();draftStateFile=new File(getCacheDir(),filename);try(InputStream in=new FileInputStream(draftStateFile)){restored=new JSONObject(read(in,32*1024*1024));}}else restored=new JSONObject(b.getString("draft"));edit(restored);captureOriginal=b.getBoolean("captureOriginal",true);voiceTarget=b.getInt("voiceTarget",0);String p=b.getString("cameraFile");if(p!=null)cameraFile=new File(p);}
+            catch(Exception e){home();toast("Rozpracovaný recept se nepodařilo obnovit.");}
             checkUpdate(false);
         }else if(getIntent().getBooleanExtra("openTimers",false)){
             getIntent().removeExtra("openTimers");timersScreen(null);
@@ -146,7 +147,21 @@ public class MainActivity extends Activity {
             welcome.setOnDismissListener(d->checkUpdate(false));welcome.show();
         }else checkUpdate(false);
     }
-    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);if(editMode){b.putString("draft",draft().toString());b.putBoolean("captureOriginal",captureOriginal);b.putInt("voiceTarget",voiceTarget);if(cameraFile!=null)b.putString("cameraFile",cameraFile.getAbsolutePath());}}
+    @Override protected void onSaveInstanceState(Bundle b){
+        super.onSaveInstanceState(b);if(!editMode)return;
+        // A photo can exceed Android's Binder state limit. Keep the draft in private local cache,
+        // and only the reference in the instance Bundle when the user opens a different app.
+        try{
+            if(draftStateFile==null)draftStateFile=new File(getCacheDir(),"draft-"+UUID.randomUUID()+".json");
+            android.util.AtomicFile af=new android.util.AtomicFile(draftStateFile);FileOutputStream stream=null;
+            try{stream=af.startWrite();stream.write(draft().toString().getBytes(StandardCharsets.UTF_8));af.finishWrite(stream);}
+            catch(Exception e){if(stream!=null)af.failWrite(stream);throw e;}
+            b.putString("draftFile",draftStateFile.getName());
+        }catch(Exception e){toast("Dočasnou zálohu receptu se nepodařilo vytvořit. Před opuštěním jej uložte.");}
+        b.putBoolean("captureOriginal",captureOriginal);b.putInt("voiceTarget",voiceTarget);if(cameraFile!=null)b.putString("cameraFile",cameraFile.getAbsolutePath());
+    }
+    void clearDraftState(){if(draftStateFile!=null){new android.util.AtomicFile(draftStateFile).delete();draftStateFile=null;}}
+
     int dp(int d){return Math.round(d*getResources().getDisplayMetrics().density);}
     GradientDrawable bg(int color,int radius){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;}
     LinearLayout column(){LinearLayout a=new LinearLayout(this);a.setOrientation(1);return a;}
@@ -222,6 +237,46 @@ public class MainActivity extends Activity {
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     EditText field(String label,String value,boolean multi){add(body,text(label,16,GREEN,true));EditText e=new EditText(this);e.setTextSize(sp(18));e.setTextColor(INK);e.setText(value);e.setBackground(bg(WHITE,8));e.setPadding(dp(12),dp(12),dp(12),dp(12));e.setInputType(multi?android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES:android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);e.setMinLines(multi?4:1);e.setGravity(Gravity.TOP|Gravity.START);add(body,e);gap(body,12);return e;}
     ImageView preview(String s){ImageView v=new ImageView(this);v.setScaleType(ImageView.ScaleType.FIT_CENTER);Bitmap b=bitmap(s);v.setImageBitmap(b);if(b==null)v.setVisibility(View.GONE);add(body,v);v.getLayoutParams().height=dp(200);return v;}
+    void showOriginalPhoto(String encoded){
+        Bitmap b=bitmap(encoded);if(b==null){toast("Nejdříve přidejte fotografii receptu.");return;}
+        Dialog dialog=new Dialog(this,android.R.style.Theme_Material_Light_NoActionBar);
+        LinearLayout page=column();page.setBackgroundColor(CREAM);
+        LinearLayout header=row();header.setBackgroundColor(GREEN);header.setPadding(dp(8),dp(8),dp(8),dp(8));
+        TextView heading=text("Originál receptu",21,WHITE,true);heading.setPadding(dp(8),0,0,0);header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+        Button close=new Button(this);close.setText("Zavřít");close.setOnClickListener(v->dialog.dismiss());header.addView(close);add(page,header);
+        ZoomPhotoView photo=new ZoomPhotoView(this,b);page.addView(photo,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout controls=row();controls.setPadding(dp(8),dp(4),dp(8),dp(4));
+        photoButton(controls,"−","Zmenšit",()->photo.zoomBy(1/1.5f));photoButton(controls,"Celá fotka","Zobrazit celou fotografii",photo::reset);photoButton(controls,"+","Zvětšit",()->photo.zoomBy(1.5f));add(page,controls);
+        TextView hint=text("Zvětšení dvěma prsty nebo dvojitým klepnutím. Tažením posunete fotografii.",14,MUTED,false);hint.setGravity(Gravity.CENTER);hint.setPadding(dp(10),0,dp(10),dp(10));add(page,hint);
+        dialog.setContentView(page);dialog.show();Window window=dialog.getWindow();if(window!=null){window.setLayout(-1,-1);window.setStatusBarColor(GREEN);window.setNavigationBarColor(GREEN);if(keepRecipeScreenOn())window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
+    }
+    void photoButton(LinearLayout row,String label,String description,Runnable click){
+        Button b=new Button(this);b.setText(label);b.setTextSize(sp(18));b.setContentDescription(description);b.setAllCaps(false);b.setOnClickListener(v->click.run());row.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+    }
+    void externalOcrDialog(){
+        if(original.isEmpty()){toast("Nejdříve vyfoťte nebo načtěte recept.");return;}
+        LinearLayout p=dialogPanel();
+        add(p,text("1. Sdílejte fotografii do ChatGPT, pokud je v nabídce, nebo ji uložte do složky Obrázky/Stažené a otevřete v Google Fotkách pomocí Lens.\n2. Nechte nástroj přepsat text a zkopírujte výsledek.\n3. Vraťte se do kuchařky a vložte přepis. Zkontrolujte hlavně čísla a jednotky.\n\nFotografie se nikam neodesílá automaticky; externí služba ji může zpracovat online.",17,INK,false));gap(p,12);
+        AlertDialog d=panelDialog("Přepis receptu bez API",p);
+        leaveAction(p,"SDÍLET FOTOGRAFII",GREEN,()->{d.dismiss();shareOriginalForOcr();});
+        leaveAction(p,"ULOŽIT FOTOGRAFII DO TELEFONU",BROWN,()->{d.dismiss();createDoc(SAVE_ORIGINAL,"image/jpeg","Recept-original.jpg");});
+        leaveAction(p,"ZKOPÍROVAT ZADÁNÍ PRO CHATGPT",GREEN,()->{
+            android.content.ClipboardManager c=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+            c.setPrimaryClip(ClipData.newPlainText("Zadání pro přepis","Přepiš přesně český ručně psaný recept z fotografie. Uveď název na prvním řádku, pak nadpis Ingredience a každou surovinu s množstvím na novém řádku. Pokud je vidět postup, přidej nadpis Postup. Nejasná slova nebo čísla označ [nečitelné], nic si nedomýšlej. Nevymýšlej postup ani množství."));toast("Zadání zkopírováno.");
+        });
+        leaveAction(p,"VLOŽIT ZKOPÍROVANÝ PŘEPIS",GREEN,()->{d.dismiss();pasteRecipe();});
+        leaveAction(p,"ZAVŘÍT",MUTED,d::dismiss);d.show();
+    }
+    void shareOriginalForOcr(){
+        try{
+            File dir=new File(getCacheDir(),"shared_recipes");dir.mkdirs();
+            File f=File.createTempFile("recept-original-",".jpg",dir);
+            try(FileOutputStream out=new FileOutputStream(f)){out.write(android.util.Base64.decode(original,android.util.Base64.DEFAULT));}
+            Uri uri=FileProvider.getUriForFile(this,getPackageName()+".files",f);
+            Intent share=new Intent(Intent.ACTION_SEND);share.setType("image/jpeg");share.putExtra(Intent.EXTRA_STREAM,uri);share.setClipData(ClipData.newRawUri("Fotografie receptu",uri));share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(share,"Otevřít fotografii receptu v jiné aplikaci"));
+        }catch(Exception e){toast("Sdílení se nezdařilo. Zkuste uložit fotografii do telefonu.");}
+    }
     Bitmap bitmap(String s){if(s==null||s.isEmpty())return null;try{byte[] b=android.util.Base64.decode(s,android.util.Base64.DEFAULT);return BitmapFactory.decodeByteArray(b,0,b.length);}catch(Exception e){return null;}}
     JSONObject base;
     void edit(JSONObject x){
@@ -247,7 +302,9 @@ public class MainActivity extends Activity {
         source=field("Autor / zdroj",x.optString("source"),false);
         button(body,"Vložit text receptu / rozdělit na pole",GREEN,this::pasteRecipe);
         button(body,"Fotografie originálního receptu / OCR",BROWN,()->chooseImage(true));originalView=preview(original);
-        if(!original.isEmpty())button(body,"Znovu rozpoznat text",GREEN,()->{Bitmap b=bitmap(original);if(b!=null)ocrOptions(b);});
+        originalView.setContentDescription("Zvětšit fotografii originálu");originalView.setOnClickListener(v->showOriginalPhoto(original));
+        LinearLayout photoActions=row();small(photoActions,"Zvětšit originál",()->showOriginalPhoto(original));small(photoActions,"Znovu rozpoznat text",()->{Bitmap b=bitmap(original);if(b!=null)ocrOptions(b);else toast("Nejdříve přidejte fotografii.");});add(body,photoActions);gap(body,6);
+        button(body,"Přepis přes Google Lens / ChatGPT",BROWN,this::externalOcrDialog);
         button(body,"Vložit fotografii hotového jídla",BROWN,()->chooseImage(false));foodView=preview(food);
         button(body,"Uložit recept",GREEN,this::saveDraft);button(body,"Zrušit",MUTED,()->confirmLeave());
     }
@@ -307,9 +364,9 @@ public class MainActivity extends Activity {
     }
     JSONObject draft(){JSONObject d=new JSONObject();try{d.put("id",editingId);d.put("title",title.getText().toString().trim());d.put("category",selectedCategory);d.put("portions",portions.getText().toString());d.put("minutes",minutes.getText().toString());d.put("ingredients",ingredients.getText().toString());d.put("steps",steps.getText().toString());d.put("notes",notes.getText().toString());d.put("source",source.getText().toString());d.put("original",original);d.put("food",food);d.put("fav",base.optBoolean("fav"));d.put("rating",base.optInt("rating"));d.put("createdAt",base.optLong("createdAt",System.currentTimeMillis()));d.put("lastCooked",base.optLong("lastCooked"));JSONArray history=base.optJSONArray("cookHistory");if(history!=null)d.put("cookHistory",history);}catch(Exception e){}return d;}
     void saveDraft(){saveDraft(false);}
-    void saveDraft(boolean leaveAfterSave){JSONObject d=draft();if(d.optString("title").isEmpty()){title.setError("Zadejte název receptu");title.requestFocus();return;}try{if(editingId.isEmpty()){d.put("id",UUID.randomUUID().toString());d.put("createdAt",System.currentTimeMillis());}if(d.optString("category").isEmpty())d.put("category","Ostatní");JSONArray next=new JSONArray();boolean replaced=false;for(int i=0;i<recipes.length();i++){JSONObject r=recipes.optJSONObject(i);if(r!=null&&r.optString("id").equals(d.optString("id"))){next.put(d);replaced=true;}else next.put(r);}if(!replaced)next.put(d);if(save(next)){toast("Recept uložen");if(leaveAfterSave)home();else detail(d);}}catch(Exception e){toast("Uložení se nezdařilo.");}}
+    void saveDraft(boolean leaveAfterSave){JSONObject d=draft();if(d.optString("title").isEmpty()){title.setError("Zadejte název receptu");title.requestFocus();return;}try{if(editingId.isEmpty()){d.put("id",UUID.randomUUID().toString());d.put("createdAt",System.currentTimeMillis());}if(d.optString("category").isEmpty())d.put("category","Ostatní");JSONArray next=new JSONArray();boolean replaced=false;for(int i=0;i<recipes.length();i++){JSONObject r=recipes.optJSONObject(i);if(r!=null&&r.optString("id").equals(d.optString("id"))){next.put(d);replaced=true;}else next.put(r);}if(!replaced)next.put(d);if(save(next)){clearDraftState();toast("Recept uložen");if(leaveAfterSave)home();else detail(d);}}catch(Exception e){toast("Uložení se nezdařilo.");}}
     void chooseImage(boolean o){captureOriginal=o;new AlertDialog.Builder(this).setTitle(o?"Originál receptu":"Fotografie jídla").setItems(new String[]{"Vyfotit","Vybrat z galerie"},(d,i)->{if(i==1){Intent in=new Intent(Intent.ACTION_OPEN_DOCUMENT);in.setType("image/*");in.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(in,PHOTO);}else try{File dir=new File(getCacheDir(),"camera");dir.mkdirs();cameraFile=File.createTempFile("photo",".jpg",dir);Uri u=FileProvider.getUriForFile(this,getPackageName()+".files",cameraFile);Intent in=new Intent(MediaStore.ACTION_IMAGE_CAPTURE);in.putExtra(MediaStore.EXTRA_OUTPUT,u);in.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);in.setClipData(ClipData.newRawUri("Fotografie",u));startActivityForResult(in,CAMERA);}catch(Exception e){toast("Fotoaparát není dostupný.");}}).show();}
-    void receiveImage(Uri uri){try{ImageDecoder.Source s=ImageDecoder.createSource(getContentResolver(),uri);Bitmap b=ImageDecoder.decodeBitmap(s,(decoder,info,src)->{int max=Math.max(info.getSize().getWidth(),info.getSize().getHeight());if(max>2400)decoder.setTargetSampleSize(Math.max(1,(int)Math.ceil(max/2400.0)));decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);});ByteArrayOutputStream o=new ByteArrayOutputStream();b.compress(Bitmap.CompressFormat.JPEG,90,o);String encoded=android.util.Base64.encodeToString(o.toByteArray(),android.util.Base64.NO_WRAP);if(captureOriginal){original=encoded;originalView.setImageBitmap(b);originalView.setVisibility(View.VISIBLE);ocrOptions(b);}else{food=encoded;foodView.setImageBitmap(b);foodView.setVisibility(View.VISIBLE);}}catch(Exception e){toast("Fotografii se nepodařilo načíst.");}}
+    void receiveImage(Uri uri){try{ImageDecoder.Source s=ImageDecoder.createSource(getContentResolver(),uri);Bitmap b=ImageDecoder.decodeBitmap(s,(decoder,info,src)->{int w=info.getSize().getWidth(),h=info.getSize().getHeight(),max=Math.max(w,h),limit=captureOriginal?3200:2400;if(max>limit)decoder.setTargetSize(Math.max(1,Math.round(w*(float)limit/max)),Math.max(1,Math.round(h*(float)limit/max)));decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);});ByteArrayOutputStream o=new ByteArrayOutputStream();b.compress(Bitmap.CompressFormat.JPEG,captureOriginal?93:90,o);String encoded=android.util.Base64.encodeToString(o.toByteArray(),android.util.Base64.NO_WRAP);if(captureOriginal){original=encoded;originalView.setImageBitmap(b);originalView.setVisibility(View.VISIBLE);ocrOptions(b);}else{food=encoded;foodView.setImageBitmap(b);foodView.setVisibility(View.VISIBLE);}}catch(Exception e){toast("Fotografii se nepodařilo načíst.");}}
     boolean ocrBusy=false;
     void ocrOptions(Bitmap photo){
         if(ocrBusy){toast("Rozpoznávání právě probíhá.");return;}
@@ -317,6 +374,7 @@ public class MainActivity extends Activity {
         AlertDialog d=panelDialog("Rozpoznat recept?",p);
         leaveAction(p,"TIŠTĚNÝ TEXT",GREEN,()->{d.dismiss();recognizePhoto(photo,false);});
         leaveAction(p,"RUČNĚ PSANÝ TEXT (ZKUSIT)",BROWN,()->{d.dismiss();recognizePhoto(photo,true);});
+        leaveAction(p,"PŘEPIS PŘES LENS / CHATGPT",GREEN,()->{d.dismiss();externalOcrDialog();});
         leaveAction(p,"JEN ULOŽIT FOTOGRAFII",MUTED,d::dismiss);d.show();
     }
     void recognizePhoto(Bitmap photo,boolean handwriting){
@@ -357,7 +415,7 @@ public class MainActivity extends Activity {
         section("Ingredience",displayIngredients(x));if(scaledPortions>0)add(body,text("Množství na začátku řádku je přepočtené. Ostatní údaje zkontrolujte.",14,MUTED,false));
         button(body,"Přidat suroviny do nákupního seznamu",BROWN,()->addToShopping(x));
         section("Postup přípravy",x.optString("steps"));section("Poznámky",x.optString("notes"));section("Autor / zdroj",x.optString("source"));
-        if(!x.optString("original").isEmpty())button(body,"Zobrazit originál receptu",BROWN,()->{screen("Originál receptu",true);applyRecipeScreenPreference();ImageView iv=preview(x.optString("original"));iv.getLayoutParams().height=dp(650);button(body,"Zpět na recept",GREEN,()->detail(x));});
+        if(!x.optString("original").isEmpty())button(body,"Zobrazit originál receptu",BROWN,()->showOriginalPhoto(x.optString("original")));
         button(body,"Režim vaření",GREEN,()->cook(x));
         button(body,"Předčítat recept",GREEN,()->readingDialog(x));
         button(body,"Sdílet recept",BROWN,()->shareDialog(x));
@@ -436,10 +494,16 @@ public class MainActivity extends Activity {
         }));ask.show();
     }
     void pasteRecipe(){
-        EditText all=new EditText(this);all.setMinLines(6);all.setGravity(Gravity.TOP);all.setHint("Vložte název, ingredience a postup…");
-        new AlertDialog.Builder(this).setTitle("Vložit text receptu").setView(all)
-            .setPositiveButton("Rozdělit do polí",(d,w)->{String[] r=parse(all.getText().toString());if(title.getText().toString().trim().isEmpty())title.setText(r[0]);append(ingredients,r[1]);append(steps,r[2]);toast("Zkontrolujte rozdělení textu.");})
-            .setNeutralButton("Vložit celý do postupu",(d,w)->append(steps,all.getText().toString())).setNegativeButton("Zrušit",null).show();
+        LinearLayout p=dialogPanel();EditText all=new EditText(this);all.setMinLines(6);all.setGravity(Gravity.TOP);all.setTextSize(sp(18));all.setHint("Vložte název, ingredience a postup…");add(p,all);gap(p,8);
+        AlertDialog d=panelDialog("Vložit text receptu",p);
+        leaveAction(p,"VLOŽIT ZE SCHRÁNKY",GREEN,()->{
+            android.content.ClipboardManager c=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+            ClipData clip=c.getPrimaryClip();if(clip==null||clip.getItemCount()==0){toast("Schránka neobsahuje text.");return;}
+            CharSequence copied=clip.getItemAt(0).getText();if(copied==null||copied.length()==0){toast("Schránka neobsahuje text.");return;}all.setText(copied);all.setSelection(all.length());
+        });
+        leaveAction(p,"ROZDĚLIT DO POLÍ",GREEN,()->{String[] r=parse(all.getText().toString());if(title.getText().toString().trim().isEmpty())title.setText(r[0]);append(ingredients,r[1]);append(steps,r[2]);d.dismiss();toast("Zkontrolujte rozdělení textu.");});
+        leaveAction(p,"VLOŽIT CELÝ DO POSTUPU",BROWN,()->{append(steps,all.getText().toString());d.dismiss();});
+        leaveAction(p,"ZRUŠIT",MUTED,d::dismiss);d.show();
     }
     void dictate(int target){
         voiceTarget=target;
@@ -765,8 +829,8 @@ public class MainActivity extends Activity {
         editMode=false;aboutOpen=true;screen("O aplikaci",true);
         add(body,text("Carbolova kuchařka",25,GREEN,true));add(body,text("Verze "+version()+" · Vánoce 2026",16,MUTED,false));gap(body,12);
         section("Pro našeho dědečka","Rodinné recepty, kuchařské nápady a vzpomínky na jednom místě.");
-        section("Recepty","• Vytváření, úprava, kopírování a mazání receptů.\n• Ingredience, postup, porce, doba přípravy, poznámky a zdroj.\n• Kategorie s možností přidat vlastní.\n• Fotografie jídla i původního receptu.");
-        section("Snadné zadávání","• Fotografování nebo načtení receptu z galerie.\n• Rozpoznání textu z fotografie a rozdělení na ingredience a postup.\n• Experimentální režim pro rukopis se zvýrazněním inkoustu a ruční kontrolou výsledku.\n• Import z webu a vložení zkopírovaného textu.\n• Diktování ingrediencí a postupu v češtině (podle dostupnosti hlasové služby telefonu).");
+        section("Recepty","• Vytváření, úprava, kopírování a mazání receptů.\n• Ingredience, postup, porce, doba přípravy, poznámky a zdroj.\n• Kategorie s možností přidat vlastní.\n• Fotografie jídla i původního receptu.\n• Zvětšení fotografie originálu dvěma prsty, dvojitým klepnutím nebo tlačítky.");
+        section("Snadné zadávání","• Fotografování nebo načtení receptu z galerie.\n• Rozpoznání textu z fotografie a rozdělení na ingredience a postup.\n• Experimentální režim pro rukopis se zvýrazněním inkoustu a ruční kontrolou výsledku.\n• Ruční přepis přes Google Lens nebo ChatGPT: sdílení nebo uložení fotografie a vložení zkopírovaného textu.\n• Import z webu a vložení zkopírovaného textu.\n• Diktování ingrediencí a postupu v češtině (podle dostupnosti hlasové služby telefonu).");
         section("Organizace","• Vyhledávání podle názvu či surovin bez ohledu na diakritiku.\n• Filtrování kategorií a oblíbených receptů.\n• Hodnocení 1–5 hvězdičkami a řazení.\n• Náhodný výběr receptu a historie vaření.");
         section("Pomoc při vaření","• Přepočet ingrediencí podle počtu porcí.\n• Režim vaření s odškrtáváním ingrediencí, velkým písmem a zapnutou obrazovkou.\n• Volitelné nevypínání displeje v detailu receptu.\n• Více souběžných kuchyňských minutek s pojmenováním a upozorněním.\n• Předčítání receptu v češtině.\n• Co mám doma? Vyhledávání podle surovin.\n• Nákupní seznam z receptu i s vlastními položkami.\n• Převod hmotnosti, objemu, teploty, času a délky.");
         section("Vzhled, export a záloha","• Tři barevné motivy a tři velikosti písma.\n• Jednoduchý režim hlavní obrazovky.\n• Sdílení receptu jako text nebo PDF.\n• PDF jednotlivých receptů i celé kuchařky s fotografiemi a logem.\n• ZIP záloha receptů, fotografií a nákupního seznamu a možnost obnovy.\n• Kontrola a nabídka aktualizací z GitHubu.");
@@ -774,7 +838,7 @@ public class MainActivity extends Activity {
     }
     void createDoc(int code,String mime,String name){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType(mime);i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,name);startActivityForResult(i,code);}
     static String read(InputStream is,int max)throws IOException{ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[8192];int n;while((n=is.read(buf))!=-1){if(out.size()+n>max)throw new IOException("Too large");out.write(buf,0,n);}return out.toString("UTF-8");}
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(result!=RESULT_OK)return;Uri u=data==null?null:data.getData();try{if(request==PHOTO&&u!=null&&editMode)receiveImage(u);else if(request==CAMERA&&cameraFile!=null&&editMode)receiveImage(Uri.fromFile(cameraFile));else if(request==BACKUP&&u!=null){try(ZipOutputStream z=new ZipOutputStream(getContentResolver().openOutputStream(u))){z.putNextEntry(new ZipEntry("recipes.json"));z.write(recipes.toString().getBytes(StandardCharsets.UTF_8));z.closeEntry();z.putNextEntry(new ZipEntry("shopping.json"));z.write(shopping.toString().getBytes(StandardCharsets.UTF_8));z.closeEntry();}toast("Záloha vytvořena.");}else if(request==RESTORE&&u!=null){JSONArray dataSet=null,shoppingSet=null;try(ZipInputStream z=new ZipInputStream(getContentResolver().openInputStream(u))){ZipEntry entry;while((entry=z.getNextEntry())!=null){if(entry.getName().equals("recipes.json")){dataSet=new JSONArray(read(z,80*1024*1024));}else if(entry.getName().equals("shopping.json")){shoppingSet=new JSONArray(read(z,2*1024*1024));}}}if(dataSet==null)throw new IOException();for(int j=0;j<dataSet.length();j++){JSONObject r=dataSet.optJSONObject(j);if(r==null||r.optString("id").isEmpty()||r.optString("title").isEmpty())throw new IOException();}final JSONArray restored=dataSet;final JSONArray restoredShopping=shoppingSet;new AlertDialog.Builder(this).setTitle("Obnovit "+restored.length()+" receptů?").setMessage("Stávající recepty budou nahrazeny obsahem zálohy.").setPositiveButton("Nahradit",(d,w)->{if(save(restored)){if(restoredShopping!=null){shopping=restoredShopping;saveShopping();}toast("Obnoveno.");home();}}).setNegativeButton("Zrušit",null).show();}else if(request==VOICE&&data!=null&&editMode){ArrayList<String> spoken=data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);if(spoken!=null&&!spoken.isEmpty()){String phrase=spoken.get(0);append(voiceTarget==1?ingredients:steps,phrase);toast("Text vložen – zkontrolujte jej.");}}
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(result!=RESULT_OK)return;Uri u=data==null?null:data.getData();try{if(request==PHOTO&&u!=null&&editMode)receiveImage(u);else if(request==CAMERA&&cameraFile!=null&&editMode)receiveImage(Uri.fromFile(cameraFile));else if(request==SAVE_ORIGINAL&&u!=null&&editMode&&!original.isEmpty()){try(OutputStream out=getContentResolver().openOutputStream(u)){if(out==null)throw new IOException();out.write(android.util.Base64.decode(original,android.util.Base64.DEFAULT));}toast("Fotografie uložena.");}else if(request==BACKUP&&u!=null){try(ZipOutputStream z=new ZipOutputStream(getContentResolver().openOutputStream(u))){z.putNextEntry(new ZipEntry("recipes.json"));z.write(recipes.toString().getBytes(StandardCharsets.UTF_8));z.closeEntry();z.putNextEntry(new ZipEntry("shopping.json"));z.write(shopping.toString().getBytes(StandardCharsets.UTF_8));z.closeEntry();}toast("Záloha vytvořena.");}else if(request==RESTORE&&u!=null){JSONArray dataSet=null,shoppingSet=null;try(ZipInputStream z=new ZipInputStream(getContentResolver().openInputStream(u))){ZipEntry entry;while((entry=z.getNextEntry())!=null){if(entry.getName().equals("recipes.json")){dataSet=new JSONArray(read(z,80*1024*1024));}else if(entry.getName().equals("shopping.json")){shoppingSet=new JSONArray(read(z,2*1024*1024));}}}if(dataSet==null)throw new IOException();for(int j=0;j<dataSet.length();j++){JSONObject r=dataSet.optJSONObject(j);if(r==null||r.optString("id").isEmpty()||r.optString("title").isEmpty())throw new IOException();}final JSONArray restored=dataSet;final JSONArray restoredShopping=shoppingSet;new AlertDialog.Builder(this).setTitle("Obnovit "+restored.length()+" receptů?").setMessage("Stávající recepty budou nahrazeny obsahem zálohy.").setPositiveButton("Nahradit",(d,w)->{if(save(restored)){if(restoredShopping!=null){shopping=restoredShopping;saveShopping();}toast("Obnoveno.");home();}}).setNegativeButton("Zrušit",null).show();}else if(request==VOICE&&data!=null&&editMode){ArrayList<String> spoken=data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);if(spoken!=null&&!spoken.isEmpty()){String phrase=spoken.get(0);append(voiceTarget==1?ingredients:steps,phrase);toast("Text vložen – zkontrolujte jej.");}}
         else if(request==PDF&&u!=null&&pdfItems!=null){try(OutputStream out=getContentResolver().openOutputStream(u)){writePdf(out,pdfItems);}toast("PDF uloženo.");}}
         catch(Exception e){toast("Operace se nezdařila. Zkontrolujte soubor a místo v úložišti.");}}
     void exportPdf(ArrayList<JSONObject> a){if(a.isEmpty()){toast("Nejsou žádné recepty.");return;}pdfItems=a;createDoc(PDF,"application/pdf",a.size()==1?a.get(0).optString("title").replaceAll("[/\\\\:*?\"<>|]","-")+".pdf":"Carbolova-kucharka.pdf");}
@@ -812,7 +876,7 @@ public class MainActivity extends Activity {
             doc.writeTo(out);
         }finally{doc.close();}
     }
-    String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.0.6";}}
+    String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.0.8";}}
     int compare(String a,String b){String[] aa=a.replaceFirst("^v","").split("\\."),bb=b.replaceFirst("^v","").split("\\.");for(int i=0;i<Math.max(aa.length,bb.length);i++){int x=i<aa.length?Integer.parseInt(aa[i]):0,y=i<bb.length?Integer.parseInt(bb[i]):0;if(x!=y)return Integer.compare(x,y);}return 0;}
     void checkUpdate(boolean explicit){if(updateChecking)return;updateChecking=true;new Thread(()->{try{HttpURLConnection conn=(HttpURLConnection)new URL(API).openConnection();conn.setConnectTimeout(6000);conn.setReadTimeout(6000);conn.setRequestProperty("Accept","application/vnd.github+json");JSONObject data;try(InputStream in=conn.getInputStream()){data=new JSONObject(read(in,1024*1024));}finally{conn.disconnect();}String tag=data.optString("tag_name");String link="";JSONArray assets=data.optJSONArray("assets");if(assets!=null)for(int i=0;i<assets.length();i++){JSONObject a=assets.optJSONObject(i);if(a!=null&&a.optString("name").equals("Carbolova-kucharka.apk"))link=a.optString("browser_download_url");}final String download=link;boolean newer=compare(tag,version())>0;runOnUiThread(()->{updateChecking=false;if(isFinishing())return;if(newer&&download.startsWith(REPO+"/releases/download/"))new AlertDialog.Builder(this).setTitle("Nová verze "+tag).setMessage("Je dostupná aktualizace. Stažené APK nainstalujte jako aktualizaci. Vaše recepty zůstanou v aplikaci.").setPositiveButton("Stáhnout APK",(d,w)->open(download)).setNegativeButton("Později",null).show();else if(explicit)toast(newer?"Nová verze zatím nemá APK.":"Máte aktuální verzi.");});}catch(Exception e){runOnUiThread(()->{updateChecking=false;if(explicit)toast("Aktualizaci se nepodařilo ověřit.");});}}).start();}
     void open(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){toast("Odkaz se nepodařilo otevřít.");}}
@@ -826,7 +890,7 @@ public class MainActivity extends Activity {
         AlertDialog d=new AlertDialog.Builder(this).setTitle("Opustit úpravy?").setView(scroll).create();
         leaveAction(panel,"ULOŽIT",GREEN,()->{d.dismiss();saveDraft(true);});
         leaveAction(panel,"POKRAČOVAT V ÚPRAVÁCH",BROWN,d::dismiss);
-        leaveAction(panel,"OPUSTIT BEZ ULOŽENÍ",0xffa52b2b,()->{d.dismiss();home();});
+        leaveAction(panel,"OPUSTIT BEZ ULOŽENÍ",0xffa52b2b,()->{d.dismiss();clearDraftState();home();});
         d.show();
     }
     @Override public void onBackPressed(){if(introShowing)finishIntro();else if(aboutOpen)settings();else if(editMode)confirmLeave();else if(timerPage&&timerReturn!=null){Runnable back=timerReturn;back.run();}else if(simpleMode()&&simpleBrowse&&recipeListScreen){simpleBrowse=false;home();}else home();}
