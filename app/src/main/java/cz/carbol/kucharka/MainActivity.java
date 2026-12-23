@@ -276,55 +276,117 @@ public class MainActivity extends Activity {
         SpeechRecognizer old=speech;speech=null;
         if(old!=null){try{old.cancel();}catch(Exception ignored){}try{old.destroy();}catch(Exception ignored){}}
     }
+    // Visual state follows the recognizer callbacks, not merely the button press.
+    static final int VOICE_IDLE=0, VOICE_CONNECTING=1, VOICE_LISTENING=2, VOICE_PROCESSING=3, VOICE_DONE=4, VOICE_ERROR=5;
+    VoiceIndicator voiceIndicator;
+    class VoiceIndicator {
+        final TextView badge,status;
+        final ProgressBar level;
+        final Chronometer elapsed;
+        final EditText transcript;
+        final TextView start,offline,stop;
+        final Handler handler=new Handler(Looper.getMainLooper());
+        int state=VOICE_IDLE;
+        final Runnable timeout=()->{if(voiceIndicator==this&&(state==VOICE_CONNECTING||state==VOICE_PROCESSING)){stopVoice();show(VOICE_ERROR,"Hlasová služba neodpověděla. Text je zachován, můžete zkusit znovu.");}};
+        VoiceIndicator(LinearLayout parent,EditText input,boolean localAvailable){
+            transcript=input;
+            LinearLayout panel=column();panel.setPadding(dp(12),dp(10),dp(12),dp(10));panel.setBackground(bg(WHITE,9));
+            badge=text("",20,WHITE,true);badge.setGravity(Gravity.CENTER);badge.setPadding(dp(8),dp(13),dp(8),dp(13));add(panel,badge);gap(panel,8);
+            elapsed=new Chronometer(MainActivity.this);elapsed.setTextSize(sp(21));elapsed.setTextColor(INK);elapsed.setGravity(Gravity.CENTER);add(panel,elapsed);
+            level=new ProgressBar(MainActivity.this,null,android.R.attr.progressBarStyleHorizontal);level.setMax(100);level.setProgressTintList(android.content.res.ColorStateList.valueOf(0xffc62828));level.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xffe6e6e6));level.setContentDescription("Úroveň zvuku");panel.addView(level,new LinearLayout.LayoutParams(-1,dp(8)));
+            gap(panel,8);status=text("",16,INK,false);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);add(panel,status);add(parent,panel);gap(parent,8);
+            add(parent,transcript);gap(parent,8);
+            start=voiceAction(parent,"🎙 Začít / pokračovat v diktování",GREEN,()->startVoice(this,false));
+            offline=localAvailable?voiceAction(parent,"Zkusit bez internetu",GREEN,()->startVoice(this,true)):null;
+            stop=voiceAction(parent,"■ Zastavit nahrávání",0xffb71c1c,()->finishVoice(this));
+            show(VOICE_IDLE,"Stiskněte tlačítko pro zahájení diktování.");
+        }
+        void show(int next,String message){
+            handler.removeCallbacks(timeout);
+            boolean entering=state!=VOICE_LISTENING&&next==VOICE_LISTENING;
+            state=next;
+            boolean listening=next==VOICE_LISTENING;
+            boolean busy=listening||next==VOICE_CONNECTING||next==VOICE_PROCESSING;
+            String name;int color;
+            switch(next){
+                case VOICE_CONNECTING:name="◷  PŘIPOJUJI MIKROFON";color=0xff805a14;break;
+                case VOICE_LISTENING:name="●  NAHRÁVÁM";color=0xffb71c1c;break;
+                case VOICE_PROCESSING:name="◷  ZPRACOVÁVÁM";color=0xff805a14;break;
+                case VOICE_DONE:name="✓  NAHRÁVÁNÍ UKONČENO";color=0xff32633d;break;
+                case VOICE_ERROR:name="!  NAHRÁVÁNÍ UKONČENO";color=0xff666666;break;
+                default:name="■  MIKROFON VYPNUTÝ";color=0xff666666;
+            }
+            badge.setText(name);badge.setBackground(bg(color,8));status.setText(message);
+            elapsed.setVisibility(listening?View.VISIBLE:View.GONE);level.setVisibility(listening?View.VISIBLE:View.GONE);
+            if(entering){elapsed.setBase(SystemClock.elapsedRealtime());elapsed.start();level.setProgress(0);}
+            if(!listening){elapsed.stop();level.setProgress(0);}
+            setVoiceEnabled(start,!busy);if(offline!=null)setVoiceEnabled(offline,!busy);
+            stop.setVisibility(listening||next==VOICE_CONNECTING?View.VISIBLE:View.GONE);
+            setVoiceEnabled(stop,listening||next==VOICE_CONNECTING);
+            transcript.setEnabled(!busy);
+            if(voiceDialog!=null&&voiceDialog.isShowing())voiceDialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(!busy);
+            if(next==VOICE_CONNECTING||next==VOICE_PROCESSING)handler.postDelayed(timeout,20000);
+        }
+        void rms(float db){if(state==VOICE_LISTENING)level.setProgress(Math.round(Math.max(0,Math.min(100,(db+2)*7))));}
+        void close(){handler.removeCallbacks(timeout);elapsed.stop();}
+    }
+    TextView voiceAction(LinearLayout parent,String name,int color,Runnable fn){
+        TextView v=text(name,17,WHITE,true);v.setGravity(Gravity.CENTER);v.setPadding(dp(12),dp(15),dp(12),dp(15));v.setBackground(bg(color,9));v.setOnClickListener(w->fn.run());add(parent,v);gap(parent,8);return v;
+    }
+    void setVoiceEnabled(TextView button,boolean enabled){button.setEnabled(enabled);button.setAlpha(enabled?1f:.45f);}
+    void finishVoice(VoiceIndicator indicator){
+        if(indicator.state==VOICE_CONNECTING){stopVoice();indicator.show(VOICE_IDLE,"Připojení mikrofonu bylo zrušeno.");return;}
+        if(indicator.state!=VOICE_LISTENING)return;
+        indicator.show(VOICE_PROCESSING,"Mikrofon je vypnutý. Dokončuji převod řeči na text.");
+        try{if(speech!=null)speech.stopListening();else indicator.show(VOICE_DONE,"Text můžete upravit a vložit.");}
+        catch(Exception e){stopVoice();indicator.show(VOICE_DONE,"Poslech byl ukončen. Text můžete upravit a vložit.");}
+    }
     void showVoiceDialog(boolean permission){
         if(!editMode||isFinishing()||isDestroyed())return;
         stopVoice();
         final EditText destination=voiceTarget==1?ingredients:steps;
         LinearLayout l=column();l.setPadding(dp(18),dp(10),dp(18),dp(6));l.setFocusableInTouchMode(true);
-        TextView status=text("Připraveno",16,GREEN,true);add(l,status);gap(l,8);
         EditText transcript=new EditText(this);transcript.setTextSize(sp(18));transcript.setMinLines(3);transcript.setGravity(Gravity.TOP|Gravity.START);
         transcript.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        transcript.setHint("Rozpoznaný text můžete opravit nebo zadat klávesnicí.");add(l,transcript);
-        gap(l,6);
-        add(l,text("Rozpoznávání zajišťuje hlasová služba telefonu; může používat internet. Pokud nefunguje, zkuste mikrofon na klávesnici.",14,MUTED,false));gap(l,10);
-        button(l,"🎙 Pokračovat v diktování",GREEN,()->startVoice(status,transcript,false));
-        if(Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(this))button(l,"Zkusit bez internetu",GREEN,()->startVoice(status,transcript,true));
-        button(l,"Ukončit poslech",BROWN,()->{if(speech!=null){try{speech.stopListening();status.setText("Zpracovávám řeč…");}catch(Exception e){stopVoice();status.setText("Poslech byl ukončen.");}}});
+        transcript.setHint("Rozpoznaný text můžete opravit nebo zadat klávesnicí.");
+        VoiceIndicator indicator=new VoiceIndicator(l,transcript,Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(this));voiceIndicator=indicator;
+        add(l,text("Rozpoznávání zajišťuje hlasová služba telefonu; může používat internet. Pokud nefunguje, zkuste mikrofon na klávesnici.",14,MUTED,false));gap(l,8);
         ScrollView scroll=new ScrollView(this);scroll.addView(l);l.requestFocus();
         AlertDialog a=new AlertDialog.Builder(this).setTitle(voiceTarget==1?"Diktování ingrediencí":"Diktování postupu").setView(scroll)
             .setPositiveButton("Vložit text",null).setNegativeButton("Zrušit",null).create();
         voiceDialog=a;
-        a.setOnDismissListener(d->{stopVoice();if(voiceDialog==a)voiceDialog=null;});
+        a.setOnDismissListener(d->{indicator.close();if(voiceIndicator==indicator){stopVoice();voiceIndicator=null;}if(voiceDialog==a)voiceDialog=null;});
         a.setOnShowListener(d->a.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{String value=transcript.getText().toString().trim();if(value.isEmpty()){transcript.setError("Nejprve nadiktujte nebo napište text.");return;}append(destination,value);a.dismiss();}));
         a.show();
         if(a.getWindow()!=null)a.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        if(permission)startVoice(status,transcript,false);else status.setText("Mikrofon není povolen. Povolte jej v nastavení aplikace nebo použijte mikrofon klávesnice.");
+        if(permission)startVoice(indicator,false);else indicator.show(VOICE_ERROR,"Mikrofon není povolen. Povolte jej v nastavení aplikace nebo použijte mikrofon klávesnice.");
     }
-    void startVoice(TextView status,EditText transcript,boolean local){
+    void startVoice(VoiceIndicator indicator,boolean local){
         stopVoice();
-        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){status.setText("Povolte mikrofon v nastavení telefonu nebo použijte hlasové zadávání klávesnice.");return;}
-        if(!local&&!SpeechRecognizer.isRecognitionAvailable(this)){status.setText("Hlasová služba není dostupná. Použijte mikrofon klávesnice nebo zkontrolujte hlasové služby v telefonu.");return;}
+        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){indicator.show(VOICE_ERROR,"Povolte mikrofon v nastavení telefonu nebo použijte hlasové zadávání klávesnice.");return;}
+        if(!local&&!SpeechRecognizer.isRecognitionAvailable(this)){indicator.show(VOICE_ERROR,"Hlasová služba není dostupná. Použijte mikrofon klávesnice nebo zkontrolujte hlasové služby v telefonu.");return;}
+        final EditText transcript=indicator.transcript;
         final String prefix=transcript.getText().toString().trim();
         try{
             SpeechRecognizer r=local&&Build.VERSION.SDK_INT>=31?SpeechRecognizer.createOnDeviceSpeechRecognizer(this):SpeechRecognizer.createSpeechRecognizer(this);speech=r;
             r.setRecognitionListener(new RecognitionListener(){
-                boolean current(){return speech==r&&voiceDialog!=null&&voiceDialog.isShowing();}
+                boolean current(){return speech==r&&voiceIndicator==indicator&&voiceDialog!=null&&voiceDialog.isShowing();}
                 void display(Bundle b){
                     ArrayList<String> results=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if(results!=null&&!results.isEmpty()){String phrase=results.get(0);transcript.setText(prefix.isEmpty()?phrase:prefix+"\n"+phrase);transcript.setSelection(transcript.length());}
                 }
-                public void onReadyForSpeech(Bundle p){if(current())status.setText("Mluvte česky…");}
-                public void onBeginningOfSpeech(){if(current())status.setText("Poslouchám…");}
-                public void onRmsChanged(float v){}
+                public void onReadyForSpeech(Bundle p){if(current()&&indicator.state==VOICE_CONNECTING)indicator.show(VOICE_LISTENING,"Mluvte česky. Mikrofon poslouchá.");}
+                public void onBeginningOfSpeech(){if(current()&&indicator.state!=VOICE_PROCESSING)indicator.show(VOICE_LISTENING,"Mikrofon poslouchá. Ukončete nahrávání tlačítkem nebo domluvte.");}
+                public void onRmsChanged(float v){if(current())indicator.rms(v);}
                 public void onBufferReceived(byte[] b){}
-                public void onEndOfSpeech(){if(current())status.setText("Zpracovávám řeč…");}
-                public void onError(int error){if(!current())return;stopVoice();status.setText(voiceError(error));}
-                public void onResults(Bundle b){if(!current())return;display(b);stopVoice();status.setText("Hotovo. Text můžete upravit, doplnit dalším diktováním a vložit.");}
+                public void onEndOfSpeech(){if(current())indicator.show(VOICE_PROCESSING,"Mikrofon je vypnutý. Dokončuji převod řeči na text.");}
+                public void onError(int error){if(!current())return;stopVoice();indicator.show(VOICE_ERROR,voiceError(error));}
+                public void onResults(Bundle b){if(!current())return;display(b);stopVoice();indicator.show(VOICE_DONE,"Text můžete upravit, doplnit dalším diktováním a vložit.");}
                 public void onPartialResults(Bundle b){if(current())display(b);}
                 public void onEvent(int type,Bundle b){}
             });
-            status.setText("Připojuji hlasovou službu…");r.startListening(speechIntent());
-        }catch(Exception e){stopVoice();status.setText("Hlasovou službu se nepodařilo spustit. Zkuste mikrofon na klávesnici.");}
+            indicator.show(VOICE_CONNECTING,"Čekám na hlasovou službu. Zatím nemluvte.");r.startListening(speechIntent());
+        }catch(Exception e){stopVoice();indicator.show(VOICE_ERROR,"Hlasovou službu se nepodařilo spustit. Zkuste mikrofon na klávesnici.");}
     }
     String voiceError(int error){
         switch(error){
@@ -336,8 +398,8 @@ public class MainActivity extends Activity {
             default: return "Hlasová služba neodpovídá (chyba "+error+"). Zkuste znovu nebo použijte mikrofon klávesnice.";
         }
     }
-    @Override protected void onStop(){stopVoice();super.onStop();}
-    @Override protected void onDestroy(){stopVoice();super.onDestroy();}
+    @Override protected void onStop(){stopVoice();if(voiceIndicator!=null)voiceIndicator.show(VOICE_IDLE,"Nahrávání bylo přerušeno. Můžete pokračovat.");super.onStop();}
+    @Override protected void onDestroy(){stopVoice();if(voiceIndicator!=null)voiceIndicator.close();super.onDestroy();}
     int originalPortions(JSONObject x){try{return Math.max(0,Integer.parseInt(x.optString("portions")));}catch(Exception e){return 0;}}
     String displayIngredients(JSONObject x){int base=originalPortions(x);if(base>0&&scaledPortions>0&&x.optString("id").equals(scaledId))return RecipeTools.scale(x.optString("ingredients"),(double)scaledPortions/base);return x.optString("ingredients");}
     JSONObject displayRecipe(JSONObject x){try{JSONObject copy=new JSONObject(x.toString());if(scaledPortions>0&&x.optString("id").equals(scaledId)){copy.put("portions",scaledPortions);copy.put("ingredients",displayIngredients(x));}return copy;}catch(Exception e){return x;}}
@@ -469,7 +531,7 @@ public class MainActivity extends Activity {
             doc.writeTo(out);
         }finally{doc.close();}
     }
-    String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.0.3";}}
+    String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.0.4";}}
     int compare(String a,String b){String[] aa=a.replaceFirst("^v","").split("\\."),bb=b.replaceFirst("^v","").split("\\.");for(int i=0;i<Math.max(aa.length,bb.length);i++){int x=i<aa.length?Integer.parseInt(aa[i]):0,y=i<bb.length?Integer.parseInt(bb[i]):0;if(x!=y)return Integer.compare(x,y);}return 0;}
     void checkUpdate(boolean explicit){if(updateChecking)return;updateChecking=true;new Thread(()->{try{HttpURLConnection conn=(HttpURLConnection)new URL(API).openConnection();conn.setConnectTimeout(6000);conn.setReadTimeout(6000);conn.setRequestProperty("Accept","application/vnd.github+json");JSONObject data;try(InputStream in=conn.getInputStream()){data=new JSONObject(read(in,1024*1024));}finally{conn.disconnect();}String tag=data.optString("tag_name");String link="";JSONArray assets=data.optJSONArray("assets");if(assets!=null)for(int i=0;i<assets.length();i++){JSONObject a=assets.optJSONObject(i);if(a!=null&&a.optString("name").equals("Carbolova-kucharka.apk"))link=a.optString("browser_download_url");}final String download=link;boolean newer=compare(tag,version())>0;runOnUiThread(()->{updateChecking=false;if(isFinishing())return;if(newer&&download.startsWith(REPO+"/releases/download/"))new AlertDialog.Builder(this).setTitle("Nová verze "+tag).setMessage("Je dostupná aktualizace. Stažené APK nainstalujte jako aktualizaci. Vaše recepty zůstanou v aplikaci.").setPositiveButton("Stáhnout APK",(d,w)->open(download)).setNegativeButton("Později",null).show();else if(explicit)toast(newer?"Nová verze zatím nemá APK.":"Máte aktuální verzi.");});}catch(Exception e){runOnUiThread(()->{updateChecking=false;if(explicit)toast("Aktualizaci se nepodařilo ověřit.");});}}).start();}
     void open(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){toast("Odkaz se nepodařilo otevřít.");}}
