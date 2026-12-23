@@ -24,3 +24,7 @@ Gradle 8.9, JDK 17, Android SDK 35. Do GitHub Actions Secrets uložte KEYSTORE_B
 
 ## 1.0.4
 - Výrazný stav diktování: připojování, červené nahrávání s časem a měřičem zvuku, zpracování, ukončení a chyba. Tlačítka se mění podle stavu rozpoznávače.
+
+## 1.0.5
+- Krátká úvodní animace s karikaturou dědečka (2,4 s, přeskočitelná, respektuje vypnutí animací v systému).
+- Při opuštění editace jsou k dispozici tři velká tlačítka: uložit a odejít, pokračovat v úpravách a opustit bez uložení. Neplatný recept zůstane otevřený.

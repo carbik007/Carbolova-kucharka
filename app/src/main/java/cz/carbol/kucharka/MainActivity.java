@@ -67,10 +67,68 @@ public class MainActivity extends Activity {
     boolean favoriteOnly=false, captureOriginal=true, editMode=false, updateChecking=false;
     File cameraFile; ArrayList<JSONObject> pdfItems;
     CountDownTimer timer;
-    @Override public void onCreate(Bundle b){super.onCreate(b); applyPalette(getPreferences(0).getInt("palette",0)); fontSize=Math.max(0,Math.min(2,getPreferences(0).getInt("fontSize",0)));sortMode=Math.max(0,Math.min(3,getPreferences(0).getInt("sortMode",0)));loadShopping(); load(); if (b!=null && b.containsKey("draft")) { try{edit(new JSONObject(b.getString("draft")));captureOriginal=b.getBoolean("captureOriginal",true);voiceTarget=b.getInt("voiceTarget",0);String p=b.getString("cameraFile");if(p!=null)cameraFile=new File(p);}catch(Exception e){home();} }else home(); checkUpdate(false);
-        if(!getPreferences(0).getBoolean("welcome",false)){
-            new AlertDialog.Builder(this).setTitle("Pro našeho dědečka").setIcon(R.drawable.mascot).setMessage("Aby se všechny dobré recepty, kuchařské nápady a tajemství naší rodiny uchovaly i pro další generace.\n\nS láskou, Vánoce 2026").setPositiveButton("Otevřít kuchařku",(d,w)->getPreferences(0).edit().putBoolean("welcome",true).apply()).show();
+    private static final long INTRO_MS=2400;
+    private final Handler introHandler=new Handler(Looper.getMainLooper());
+    private boolean introShowing;
+    private android.animation.AnimatorSet introAnimation;
+    private final Runnable finishIntroTask=this::finishIntro;
+    @Override public void onCreate(Bundle b){
+        super.onCreate(b);
+        applyPalette(getPreferences(0).getInt("palette",0));
+        fontSize=Math.max(0,Math.min(2,getPreferences(0).getInt("fontSize",0)));
+        sortMode=Math.max(0,Math.min(3,getPreferences(0).getInt("sortMode",0)));
+        loadShopping();load();
+        if(b!=null && b.containsKey("draft")){
+            try{edit(new JSONObject(b.getString("draft")));captureOriginal=b.getBoolean("captureOriginal",true);voiceTarget=b.getInt("voiceTarget",0);String p=b.getString("cameraFile");if(p!=null)cameraFile=new File(p);}
+            catch(Exception e){home();}
+            checkUpdate(false);
+        }else if(b==null&&android.animation.ValueAnimator.areAnimatorsEnabled()){
+            showIntro();
+        }else{
+            home();showWelcomeAndCheck();
         }
+    }
+    void showIntro(){
+        introShowing=true;
+        FrameLayout splash=new FrameLayout(this);splash.setBackgroundColor(CREAM);setContentView(splash);
+        LinearLayout composition=column();composition.setGravity(Gravity.CENTER);composition.setPadding(dp(18),dp(12),dp(18),dp(12));
+        FrameLayout.LayoutParams center=new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER);splash.addView(composition,center);
+        int size=Math.min(dp(188),Math.round(getResources().getDisplayMetrics().widthPixels*.53f));
+        FrameLayout portrait=new FrameLayout(this);composition.addView(portrait,new LinearLayout.LayoutParams(size,size));
+        View halo=new View(this);GradientDrawable circle=new GradientDrawable();circle.setShape(GradientDrawable.OVAL);circle.setColor(SOFT);halo.setBackground(circle);
+        FrameLayout.LayoutParams haloParams=new FrameLayout.LayoutParams(size*9/10,size*9/10,Gravity.CENTER);portrait.addView(halo,haloParams);
+        ImageView face=new ImageView(this);face.setImageResource(R.drawable.mascot);face.setScaleType(ImageView.ScaleType.FIT_CENTER);face.setContentDescription("Karikatura dědečka");
+        portrait.addView(face,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        gap(composition,19);
+        TextView heading=text("Carbolova kuchařka",27,GREEN,true);heading.setGravity(Gravity.CENTER);heading.setTypeface(Typeface.create("serif",Typeface.BOLD));add(composition,heading);
+        gap(composition,7);
+        TextView sub=text("Naše rodinné recepty",16,MUTED,false);sub.setGravity(Gravity.CENTER);add(composition,sub);
+        gap(composition,14);
+        View rule=new View(this);rule.setBackground(bg(BROWN,2));composition.addView(rule,new LinearLayout.LayoutParams(dp(42),dp(3)));
+        TextView skip=text("Přeskočit ›",14,MUTED,true);skip.setGravity(Gravity.CENTER);skip.setPadding(dp(15),dp(12),dp(15),dp(12));
+        FrameLayout.LayoutParams skipParams=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);skipParams.bottomMargin=dp(12);splash.addView(skip,skipParams);skip.setOnClickListener(v->finishIntro());
+        // One small nod, a soft scale-in and a quiet title reveal. No audio or external media.
+        portrait.setAlpha(0f);portrait.setScaleX(.78f);portrait.setScaleY(.78f);heading.setAlpha(0f);sub.setAlpha(0f);rule.setAlpha(0f);
+        android.animation.ObjectAnimator appear=android.animation.ObjectAnimator.ofFloat(portrait,"alpha",0f,1f);appear.setDuration(400);
+        android.animation.ObjectAnimator sx=android.animation.ObjectAnimator.ofFloat(portrait,"scaleX",.78f,1.04f,1f);sx.setDuration(700);
+        android.animation.ObjectAnimator sy=android.animation.ObjectAnimator.ofFloat(portrait,"scaleY",.78f,1.04f,1f);sy.setDuration(700);
+        android.animation.ObjectAnimator nod=android.animation.ObjectAnimator.ofFloat(face,"rotation",0f,-7f,5f,0f);nod.setStartDelay(500);nod.setDuration(850);
+        android.animation.ObjectAnimator label=android.animation.ObjectAnimator.ofFloat(heading,"alpha",0f,1f);label.setStartDelay(450);label.setDuration(550);
+        android.animation.ObjectAnimator line=android.animation.ObjectAnimator.ofFloat(rule,"alpha",0f,1f);line.setStartDelay(700);line.setDuration(400);
+        android.animation.ObjectAnimator desc=android.animation.ObjectAnimator.ofFloat(sub,"alpha",0f,1f);desc.setStartDelay(700);desc.setDuration(500);
+        introAnimation=new android.animation.AnimatorSet();introAnimation.playTogether(appear,sx,sy,nod,label,line,desc);introAnimation.start();
+        introHandler.postDelayed(finishIntroTask,INTRO_MS);
+    }
+    void finishIntro(){
+        if(!introShowing||isFinishing()||isDestroyed())return;introShowing=false;
+        introHandler.removeCallbacks(finishIntroTask);if(introAnimation!=null){introAnimation.cancel();introAnimation=null;}
+        home();showWelcomeAndCheck();
+    }
+    void showWelcomeAndCheck(){
+        if(!getPreferences(0).getBoolean("welcome",false)){
+            AlertDialog welcome=new AlertDialog.Builder(this).setTitle("Pro našeho dědečka").setIcon(R.drawable.mascot).setMessage("Aby se všechny dobré recepty, kuchařské nápady a tajemství naší rodiny uchovaly i pro další generace.\n\nS láskou, Vánoce 2026").setPositiveButton("Otevřít kuchařku",(d,w)->getPreferences(0).edit().putBoolean("welcome",true).apply()).create();
+            welcome.setOnDismissListener(d->checkUpdate(false));welcome.show();
+        }else checkUpdate(false);
     }
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);if(editMode){b.putString("draft",draft().toString());b.putBoolean("captureOriginal",captureOriginal);b.putInt("voiceTarget",voiceTarget);if(cameraFile!=null)b.putString("cameraFile",cameraFile.getAbsolutePath());}}
     int dp(int d){return Math.round(d*getResources().getDisplayMetrics().density);}
@@ -214,7 +272,8 @@ public class MainActivity extends Activity {
         gap(body,10);
     }
     JSONObject draft(){JSONObject d=new JSONObject();try{d.put("id",editingId);d.put("title",title.getText().toString().trim());d.put("category",selectedCategory);d.put("portions",portions.getText().toString());d.put("minutes",minutes.getText().toString());d.put("ingredients",ingredients.getText().toString());d.put("steps",steps.getText().toString());d.put("notes",notes.getText().toString());d.put("source",source.getText().toString());d.put("original",original);d.put("food",food);d.put("fav",base.optBoolean("fav"));d.put("rating",base.optInt("rating"));d.put("createdAt",base.optLong("createdAt",System.currentTimeMillis()));d.put("lastCooked",base.optLong("lastCooked"));JSONArray history=base.optJSONArray("cookHistory");if(history!=null)d.put("cookHistory",history);}catch(Exception e){}return d;}
-    void saveDraft(){JSONObject d=draft();if(d.optString("title").isEmpty()){title.setError("Zadejte název receptu");title.requestFocus();return;}try{if(editingId.isEmpty()){d.put("id",UUID.randomUUID().toString());d.put("createdAt",System.currentTimeMillis());}if(d.optString("category").isEmpty())d.put("category","Ostatní");JSONArray next=new JSONArray();boolean replaced=false;for(int i=0;i<recipes.length();i++){JSONObject r=recipes.optJSONObject(i);if(r!=null&&r.optString("id").equals(d.optString("id"))){next.put(d);replaced=true;}else next.put(r);}if(!replaced)next.put(d);if(save(next)){toast("Recept uložen");detail(d);}}catch(Exception e){toast("Uložení se nezdařilo.");}}
+    void saveDraft(){saveDraft(false);}
+    void saveDraft(boolean leaveAfterSave){JSONObject d=draft();if(d.optString("title").isEmpty()){title.setError("Zadejte název receptu");title.requestFocus();return;}try{if(editingId.isEmpty()){d.put("id",UUID.randomUUID().toString());d.put("createdAt",System.currentTimeMillis());}if(d.optString("category").isEmpty())d.put("category","Ostatní");JSONArray next=new JSONArray();boolean replaced=false;for(int i=0;i<recipes.length();i++){JSONObject r=recipes.optJSONObject(i);if(r!=null&&r.optString("id").equals(d.optString("id"))){next.put(d);replaced=true;}else next.put(r);}if(!replaced)next.put(d);if(save(next)){toast("Recept uložen");if(leaveAfterSave)home();else detail(d);}}catch(Exception e){toast("Uložení se nezdařilo.");}}
     void chooseImage(boolean o){captureOriginal=o;new AlertDialog.Builder(this).setTitle(o?"Originál receptu":"Fotografie jídla").setItems(new String[]{"Vyfotit","Vybrat z galerie"},(d,i)->{if(i==1){Intent in=new Intent(Intent.ACTION_OPEN_DOCUMENT);in.setType("image/*");in.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(in,PHOTO);}else try{File dir=new File(getCacheDir(),"camera");dir.mkdirs();cameraFile=File.createTempFile("photo",".jpg",dir);Uri u=FileProvider.getUriForFile(this,getPackageName()+".files",cameraFile);Intent in=new Intent(MediaStore.ACTION_IMAGE_CAPTURE);in.putExtra(MediaStore.EXTRA_OUTPUT,u);in.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);in.setClipData(ClipData.newRawUri("Fotografie",u));startActivityForResult(in,CAMERA);}catch(Exception e){toast("Fotoaparát není dostupný.");}}).show();}
     void receiveImage(Uri uri){try{ImageDecoder.Source s=ImageDecoder.createSource(getContentResolver(),uri);Bitmap b=ImageDecoder.decodeBitmap(s,(decoder,info,src)->{int max=Math.max(info.getSize().getWidth(),info.getSize().getHeight());if(max>2400)decoder.setTargetSampleSize(Math.max(1,(int)Math.ceil(max/2400.0)));decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);});ByteArrayOutputStream o=new ByteArrayOutputStream();b.compress(Bitmap.CompressFormat.JPEG,90,o);String encoded=android.util.Base64.encodeToString(o.toByteArray(),android.util.Base64.NO_WRAP);if(captureOriginal){original=encoded;originalView.setImageBitmap(b);originalView.setVisibility(View.VISIBLE);new AlertDialog.Builder(this).setTitle("Rozpoznat recept?").setMessage("Text bude rozpoznán v telefonu. Výsledek můžete před uložením upravit.").setPositiveButton("Rozpoznat",(d,w)->recognize(InputImage.fromBitmap(b,0))).setNegativeButton("Jen uložit fotografii",null).show();}else{food=encoded;foodView.setImageBitmap(b);foodView.setVisibility(View.VISIBLE);}}catch(Exception e){toast("Fotografii se nepodařilo načíst.");}}
     void recognize(InputImage in){toast("Rozpoznávám text…");com.google.mlkit.vision.text.TextRecognizer recognizer=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);recognizer.process(in).addOnSuccessListener(result->{recognizer.close();if(!editMode)return;String raw=result.getText().trim();if(raw.isEmpty()){toast("Žádný čitelný text. Zkuste ostřejší fotografii.");return;}String[] parsed=parse(raw);LinearLayout l=column();l.setPadding(dp(14),dp(8),dp(14),0);EditText all=new EditText(this);all.setText(raw);all.setMinLines(5);add(l,all);new AlertDialog.Builder(this).setTitle("Rozpoznaný text – zkontrolujte").setView(l).setPositiveButton("Rozdělit do polí",(d,w)->{String[] p=parse(all.getText().toString());if(title.getText().toString().trim().isEmpty())title.setText(p[0]);append(ingredients,p[1]);append(steps,p[2]);toast("Zkontrolujte ingredience a postup.");}).setNeutralButton("Vložit celý do postupu",(d,w)->append(steps,all.getText().toString())).setNegativeButton("Zrušit",null).show();}).addOnFailureListener(e->{recognizer.close();toast("Rozpoznání se nezdařilo. Originál zůstává uložen.");});}
@@ -399,7 +458,7 @@ public class MainActivity extends Activity {
         }
     }
     @Override protected void onStop(){stopVoice();if(voiceIndicator!=null)voiceIndicator.show(VOICE_IDLE,"Nahrávání bylo přerušeno. Můžete pokračovat.");super.onStop();}
-    @Override protected void onDestroy(){stopVoice();if(voiceIndicator!=null)voiceIndicator.close();super.onDestroy();}
+    @Override protected void onDestroy(){introHandler.removeCallbacks(finishIntroTask);if(introAnimation!=null)introAnimation.cancel();stopVoice();if(voiceIndicator!=null)voiceIndicator.close();super.onDestroy();}
     int originalPortions(JSONObject x){try{return Math.max(0,Integer.parseInt(x.optString("portions")));}catch(Exception e){return 0;}}
     String displayIngredients(JSONObject x){int base=originalPortions(x);if(base>0&&scaledPortions>0&&x.optString("id").equals(scaledId))return RecipeTools.scale(x.optString("ingredients"),(double)scaledPortions/base);return x.optString("ingredients");}
     JSONObject displayRecipe(JSONObject x){try{JSONObject copy=new JSONObject(x.toString());if(scaledPortions>0&&x.optString("id").equals(scaledId)){copy.put("portions",scaledPortions);copy.put("ingredients",displayIngredients(x));}return copy;}catch(Exception e){return x;}}
@@ -531,10 +590,22 @@ public class MainActivity extends Activity {
             doc.writeTo(out);
         }finally{doc.close();}
     }
-    String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.0.4";}}
+    String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.0.5";}}
     int compare(String a,String b){String[] aa=a.replaceFirst("^v","").split("\\."),bb=b.replaceFirst("^v","").split("\\.");for(int i=0;i<Math.max(aa.length,bb.length);i++){int x=i<aa.length?Integer.parseInt(aa[i]):0,y=i<bb.length?Integer.parseInt(bb[i]):0;if(x!=y)return Integer.compare(x,y);}return 0;}
     void checkUpdate(boolean explicit){if(updateChecking)return;updateChecking=true;new Thread(()->{try{HttpURLConnection conn=(HttpURLConnection)new URL(API).openConnection();conn.setConnectTimeout(6000);conn.setReadTimeout(6000);conn.setRequestProperty("Accept","application/vnd.github+json");JSONObject data;try(InputStream in=conn.getInputStream()){data=new JSONObject(read(in,1024*1024));}finally{conn.disconnect();}String tag=data.optString("tag_name");String link="";JSONArray assets=data.optJSONArray("assets");if(assets!=null)for(int i=0;i<assets.length();i++){JSONObject a=assets.optJSONObject(i);if(a!=null&&a.optString("name").equals("Carbolova-kucharka.apk"))link=a.optString("browser_download_url");}final String download=link;boolean newer=compare(tag,version())>0;runOnUiThread(()->{updateChecking=false;if(isFinishing())return;if(newer&&download.startsWith(REPO+"/releases/download/"))new AlertDialog.Builder(this).setTitle("Nová verze "+tag).setMessage("Je dostupná aktualizace. Stažené APK nainstalujte jako aktualizaci. Vaše recepty zůstanou v aplikaci.").setPositiveButton("Stáhnout APK",(d,w)->open(download)).setNegativeButton("Později",null).show();else if(explicit)toast(newer?"Nová verze zatím nemá APK.":"Máte aktuální verzi.");});}catch(Exception e){runOnUiThread(()->{updateChecking=false;if(explicit)toast("Aktualizaci se nepodařilo ověřit.");});}}).start();}
     void open(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){toast("Odkaz se nepodařilo otevřít.");}}
-    void confirmLeave(){new AlertDialog.Builder(this).setTitle("Opustit úpravy?").setMessage("Neuložené změny budou ztraceny.").setPositiveButton("Opustit",(d,w)->home()).setNegativeButton("Pokračovat",null).show();}
-    @Override public void onBackPressed(){if(aboutOpen)settings();else if(editMode)confirmLeave();else home();}
+    void leaveAction(LinearLayout panel,String label,int color,Runnable action){
+        Button b=new Button(this);b.setText(label);b.setTextSize(sp(17));b.setTypeface(null,Typeface.BOLD);b.setTextColor(WHITE);b.setAllCaps(false);b.setGravity(Gravity.CENTER);b.setPadding(dp(12),dp(15),dp(12),dp(15));b.setBackground(bg(color,9));b.setOnClickListener(v->action.run());add(panel,b);gap(panel,8);
+    }
+    void confirmLeave(){
+        LinearLayout panel=column();panel.setPadding(dp(18),dp(8),dp(18),dp(12));
+        add(panel,text("Chcete uložit recept před odchodem?",18,INK,false));gap(panel,14);
+        ScrollView scroll=new ScrollView(this);scroll.addView(panel);
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("Opustit úpravy?").setView(scroll).create();
+        leaveAction(panel,"ULOŽIT",GREEN,()->{d.dismiss();saveDraft(true);});
+        leaveAction(panel,"POKRAČOVAT V ÚPRAVÁCH",BROWN,d::dismiss);
+        leaveAction(panel,"OPUSTIT BEZ ULOŽENÍ",0xffa52b2b,()->{d.dismiss();home();});
+        d.show();
+    }
+    @Override public void onBackPressed(){if(introShowing)finishIntro();else if(aboutOpen)settings();else if(editMode)confirmLeave();else home();}
 }
