@@ -28,3 +28,11 @@ Gradle 8.9, JDK 17, Android SDK 35. Do GitHub Actions Secrets uložte KEYSTORE_B
 ## 1.0.5
 - Krátká úvodní animace s karikaturou dědečka (2,4 s, přeskočitelná, respektuje vypnutí animací v systému).
 - Při opuštění editace jsou k dispozici tři velká tlačítka: uložit a odejít, pokračovat v úpravách a opustit bez uložení. Neplatný recept zůstane otevřený.
+
+## 1.0.6
+- Sdílení jednotlivých receptů jako text nebo PDF prostřednictvím systémové nabídky Androidu.
+- Sjednocené dialogy pro nákupní seznam a minutky; výběr surovin před přidáním.
+- Předčítání v češtině pomocí hlasové služby telefonu.
+- Více nezávislých pojmenovaných minutek s pauzou a pokračováním; pro upozornění na pozadí povolte oznámení a přesné budíky. Po restartu telefonu nejsou budíky automaticky obnovené až do spuštění aplikace.
+- Co mám doma? Orientační shoda názvů surovin v uložených receptech, včetně českých tvarů slov; množství se neposuzuje.
+- Jednoduchá hlavní obrazovka s velkými tlačítky, volitelná v nastavení.
