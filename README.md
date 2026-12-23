@@ -9,3 +9,10 @@ Osobní kuchařka pro Android (Android 9 a novější). České rozhraní, soukr
 
 ## Vydávání verzí
 Gradle 8.9, JDK 17, Android SDK 35. Do GitHub Actions Secrets uložte KEYSTORE_B64 (Base64 soukromého JKS) a KEYSTORE_PASSWORD. Alias: carbol. Klíč nepatří do repozitáře. Pro každou novou verzi zvyšte versionCode i versionName v app/build.gradle a spusťte workflow Android APK; vytvoří release s podepsaným APK. Novou verzi již instalovaná aplikace nabídne při dalším spuštění.
+
+## 1.0.2
+- Import veřejných receptů z HTTPS webů se schema.org Recipe (JSON-LD nebo microdata), ruční vložení textu jako náhradní možnost.
+- České hlasové zadávání přes rozpoznávač telefonu (dostupnost a případná potřeba internetu závisejí na zařízení).
+- Dočasný přepočet počtu porcí pro množství na začátku řádku, kalkulačka hmotnostních a objemových jednotek.
+- Hodnocení, historie vaření, duplikování receptů, řazení, nastavitelná velikost písma, nákupní seznam s odškrtáváním a zálohou.
+- Fotografie v PDF, titulní stránka při exportu více receptů.
