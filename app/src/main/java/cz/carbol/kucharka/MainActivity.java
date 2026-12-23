@@ -8,6 +8,8 @@ import android.graphics.pdf.PdfDocument;
 import android.net.Uri;
 import android.os.*;
 import android.provider.MediaStore;
+import android.speech.*;
+import android.content.pm.PackageManager;
 import android.text.*;
 import android.view.*;
 import android.widget.*;
@@ -38,6 +40,10 @@ public class MainActivity extends Activity {
     static final String[] FONT_LABELS={"Normální","Větší","Extra velké"};
     static final String[] SORT_LABELS={"Nejnovější","Název A–Z","Nejlépe hodnocené","Naposledy vařené"};
     int voiceTarget=0;
+    static final int MIC_PERMISSION=107;
+    SpeechRecognizer speech;
+    AlertDialog voiceDialog;
+    boolean aboutOpen=false;
     JSONArray shopping=new JSONArray();
     String scaledId=""; int scaledPortions=0;
     int sp(int base){return base+(fontSize==1?3:fontSize==2?6:0);}
@@ -247,13 +253,91 @@ public class MainActivity extends Activity {
             .setNeutralButton("Vložit celý do postupu",(d,w)->append(steps,all.getText().toString())).setNegativeButton("Zrušit",null).show();
     }
     void dictate(int target){
-        voiceTarget=target;Intent i=new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE,"cs-CZ");
-        i.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT,target==1?"Nadiktujte ingredienci":"Nadiktujte postup");
-        i.putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE,true);
-        try{startActivityForResult(i,VOICE);}catch(ActivityNotFoundException e){toast("V telefonu není dostupné hlasové rozpoznávání.");}
+        voiceTarget=target;
+        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},MIC_PERMISSION);return;
+        }
+        showVoiceDialog(true);
     }
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(request,permissions,results);
+        if(request==MIC_PERMISSION&&editMode)showVoiceDialog(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED);
+    }
+    Intent speechIntent(){
+        Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"cs-CZ");
+        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);
+        // Let the device choose online/offline according to its available Czech model.
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3);
+        return i;
+    }
+    void stopVoice(){
+        SpeechRecognizer old=speech;speech=null;
+        if(old!=null){try{old.cancel();}catch(Exception ignored){}try{old.destroy();}catch(Exception ignored){}}
+    }
+    void showVoiceDialog(boolean permission){
+        if(!editMode||isFinishing()||isDestroyed())return;
+        stopVoice();
+        final EditText destination=voiceTarget==1?ingredients:steps;
+        LinearLayout l=column();l.setPadding(dp(18),dp(10),dp(18),dp(6));l.setFocusableInTouchMode(true);
+        TextView status=text("Připraveno",16,GREEN,true);add(l,status);gap(l,8);
+        EditText transcript=new EditText(this);transcript.setTextSize(sp(18));transcript.setMinLines(3);transcript.setGravity(Gravity.TOP|Gravity.START);
+        transcript.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        transcript.setHint("Rozpoznaný text můžete opravit nebo zadat klávesnicí.");add(l,transcript);
+        gap(l,6);
+        add(l,text("Rozpoznávání zajišťuje hlasová služba telefonu; může používat internet. Pokud nefunguje, zkuste mikrofon na klávesnici.",14,MUTED,false));gap(l,10);
+        button(l,"🎙 Pokračovat v diktování",GREEN,()->startVoice(status,transcript,false));
+        if(Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(this))button(l,"Zkusit bez internetu",GREEN,()->startVoice(status,transcript,true));
+        button(l,"Ukončit poslech",BROWN,()->{if(speech!=null){try{speech.stopListening();status.setText("Zpracovávám řeč…");}catch(Exception e){stopVoice();status.setText("Poslech byl ukončen.");}}});
+        ScrollView scroll=new ScrollView(this);scroll.addView(l);l.requestFocus();
+        AlertDialog a=new AlertDialog.Builder(this).setTitle(voiceTarget==1?"Diktování ingrediencí":"Diktování postupu").setView(scroll)
+            .setPositiveButton("Vložit text",null).setNegativeButton("Zrušit",null).create();
+        voiceDialog=a;
+        a.setOnDismissListener(d->{stopVoice();if(voiceDialog==a)voiceDialog=null;});
+        a.setOnShowListener(d->a.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{String value=transcript.getText().toString().trim();if(value.isEmpty()){transcript.setError("Nejprve nadiktujte nebo napište text.");return;}append(destination,value);a.dismiss();}));
+        a.show();
+        if(a.getWindow()!=null)a.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        if(permission)startVoice(status,transcript,false);else status.setText("Mikrofon není povolen. Povolte jej v nastavení aplikace nebo použijte mikrofon klávesnice.");
+    }
+    void startVoice(TextView status,EditText transcript,boolean local){
+        stopVoice();
+        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){status.setText("Povolte mikrofon v nastavení telefonu nebo použijte hlasové zadávání klávesnice.");return;}
+        if(!local&&!SpeechRecognizer.isRecognitionAvailable(this)){status.setText("Hlasová služba není dostupná. Použijte mikrofon klávesnice nebo zkontrolujte hlasové služby v telefonu.");return;}
+        final String prefix=transcript.getText().toString().trim();
+        try{
+            SpeechRecognizer r=local&&Build.VERSION.SDK_INT>=31?SpeechRecognizer.createOnDeviceSpeechRecognizer(this):SpeechRecognizer.createSpeechRecognizer(this);speech=r;
+            r.setRecognitionListener(new RecognitionListener(){
+                boolean current(){return speech==r&&voiceDialog!=null&&voiceDialog.isShowing();}
+                void display(Bundle b){
+                    ArrayList<String> results=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if(results!=null&&!results.isEmpty()){String phrase=results.get(0);transcript.setText(prefix.isEmpty()?phrase:prefix+"\n"+phrase);transcript.setSelection(transcript.length());}
+                }
+                public void onReadyForSpeech(Bundle p){if(current())status.setText("Mluvte česky…");}
+                public void onBeginningOfSpeech(){if(current())status.setText("Poslouchám…");}
+                public void onRmsChanged(float v){}
+                public void onBufferReceived(byte[] b){}
+                public void onEndOfSpeech(){if(current())status.setText("Zpracovávám řeč…");}
+                public void onError(int error){if(!current())return;stopVoice();status.setText(voiceError(error));}
+                public void onResults(Bundle b){if(!current())return;display(b);stopVoice();status.setText("Hotovo. Text můžete upravit, doplnit dalším diktováním a vložit.");}
+                public void onPartialResults(Bundle b){if(current())display(b);}
+                public void onEvent(int type,Bundle b){}
+            });
+            status.setText("Připojuji hlasovou službu…");r.startListening(speechIntent());
+        }catch(Exception e){stopVoice();status.setText("Hlasovou službu se nepodařilo spustit. Zkuste mikrofon na klávesnici.");}
+    }
+    String voiceError(int error){
+        switch(error){
+            case SpeechRecognizer.ERROR_AUDIO: return "Mikrofon není dostupný. Zkontrolujte jej a zkuste znovu.";
+            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS: return "Chybí oprávnění k mikrofonu.";
+            case SpeechRecognizer.ERROR_NETWORK:case SpeechRecognizer.ERROR_NETWORK_TIMEOUT: return "Hlasová služba nemá připojení. Zkontrolujte internet a zkuste znovu.";
+            case SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED:case SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE: return "Čeština není v hlasové službě dostupná. Zkontrolujte jazyk hlasového zadávání nebo použijte mikrofon klávesnice.";
+            case SpeechRecognizer.ERROR_NO_MATCH:case SpeechRecognizer.ERROR_SPEECH_TIMEOUT: return "Nepodařilo se rozpoznat řeč. Zkuste mluvit znovu.";
+            default: return "Hlasová služba neodpovídá (chyba "+error+"). Zkuste znovu nebo použijte mikrofon klávesnice.";
+        }
+    }
+    @Override protected void onStop(){stopVoice();super.onStop();}
+    @Override protected void onDestroy(){stopVoice();super.onDestroy();}
     int originalPortions(JSONObject x){try{return Math.max(0,Integer.parseInt(x.optString("portions")));}catch(Exception e){return 0;}}
     String displayIngredients(JSONObject x){int base=originalPortions(x);if(base>0&&scaledPortions>0&&x.optString("id").equals(scaledId))return RecipeTools.scale(x.optString("ingredients"),(double)scaledPortions/base);return x.optString("ingredients");}
     JSONObject displayRecipe(JSONObject x){try{JSONObject copy=new JSONObject(x.toString());if(scaledPortions>0&&x.optString("id").equals(scaledId)){copy.put("portions",scaledPortions);copy.put("ingredients",displayIngredients(x));}return copy;}catch(Exception e){return x;}}
@@ -297,19 +381,54 @@ public class MainActivity extends Activity {
         }
         if(shopping.length()>0){button(body,"Odstranit nakoupené",BROWN,()->{JSONArray remaining=new JSONArray();for(int k=0;k<shopping.length();k++){JSONObject j=shopping.optJSONObject(k);if(j!=null&&!j.optBoolean("checked"))remaining.put(j);}shopping=remaining;saveShopping();shoppingScreen();});button(body,"Vyprázdnit seznam",MUTED,()->new AlertDialog.Builder(this).setTitle("Vyprázdnit celý seznam?").setPositiveButton("Vyprázdnit",(d,w)->{shopping=new JSONArray();saveShopping();shoppingScreen();}).setNegativeButton("Zrušit",null).show());}
     }
-    Spinner unitSpinner(String label,int defaultSelection){add(body,text(label,16,GREEN,true));Spinner spinner=new Spinner(this,Spinner.MODE_DROPDOWN);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,RecipeTools.UNITS);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);spinner.setAdapter(a);spinner.setSelection(defaultSelection);add(body,spinner);gap(body,12);return spinner;}
+    Spinner unitSpinner(String label,String[] values,int defaultSelection){
+        add(body,text(label,16,GREEN,true));Spinner spinner=new Spinner(this,Spinner.MODE_DROPDOWN);
+        setUnitChoices(spinner,values,defaultSelection);spinner.setBackgroundTintList(android.content.res.ColorStateList.valueOf(GREEN));
+        LinearLayout wrap=column();wrap.setBackground(bg(WHITE,8));wrap.setPadding(dp(7),dp(4),dp(7),dp(4));add(wrap,spinner);add(body,wrap);gap(body,12);return spinner;
+    }
+    void setUnitChoices(Spinner spinner,String[] values,int selected){
+        ArrayAdapter<String> a=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,values){
+            @Override public View getView(int position,View convertView,ViewGroup parent){TextView v=(TextView)super.getView(position,convertView,parent);v.setTextSize(sp(18));v.setTextColor(INK);v.setPadding(dp(10),dp(12),dp(8),dp(12));return v;}
+            @Override public View getDropDownView(int position,View convertView,ViewGroup parent){TextView v=(TextView)super.getDropDownView(position,convertView,parent);v.setTextSize(sp(18));v.setTextColor(INK);v.setPadding(dp(12),dp(12),dp(12),dp(12));return v;}
+        };
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);spinner.setAdapter(a);spinner.setSelection(selected);
+    }
     void unitScreen(){
-        editMode=false;screen("Převod jednotek",true);EditText amount=field("Množství","100",false);amount.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        Spinner from=unitSpinner("Z jednotky",0),to=unitSpinner("Na jednotku",1);TextView result=text("",24,GREEN,true);add(body,result);gap(body,12);
-        button(body,"Přepočítat",GREEN,()->{try{double a=RecipeTools.number(amount.getText().toString());double b=RecipeTools.convert(a,from.getSelectedItemPosition(),to.getSelectedItemPosition());result.setText(RecipeTools.format(a)+" "+from.getSelectedItem()+" = "+RecipeTools.format(b)+" "+to.getSelectedItem());}catch(Exception e){result.setText("Zadejte platné množství a jednotky stejného typu.");}});
-        add(body,text("Hmotnost: g, dkg, kg. Objem: ml, dl, l. Převody mezi hmotností a objemem závisí na konkrétní surovině.",16,MUTED,false));
+        editMode=false;screen("Převod jednotek",true);
+        Spinner category=unitSpinner("Kategorie",RecipeTools.UNIT_CATEGORIES,0);
+        EditText amount=field("Množství","100",false);
+        amount.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+        Spinner from=unitSpinner("Z jednotky",RecipeTools.CATEGORY_UNITS[0],1),to=unitSpinner("Na jednotku",RecipeTools.CATEGORY_UNITS[0],2);
+        TextView result=text("",24,GREEN,true);result.setPadding(dp(12),dp(16),dp(12),dp(16));result.setBackground(bg(SOFT,8));add(body,result);gap(body,12);
+        Runnable calculate=()->{try{int cat=category.getSelectedItemPosition();double a=RecipeTools.number(amount.getText().toString());double b=RecipeTools.convertCategory(a,cat,from.getSelectedItemPosition(),to.getSelectedItemPosition());result.setText(RecipeTools.formatConversion(a)+" "+from.getSelectedItem()+" = "+RecipeTools.formatConversion(b)+" "+to.getSelectedItem());}catch(Exception e){result.setText("Zadejte platné množství.");}};
+        button(body,"Přepočítat",GREEN,calculate);button(body,"⇄ Prohodit jednotky",BROWN,()->{int f=from.getSelectedItemPosition(),t=to.getSelectedItemPosition();from.setSelection(t);to.setSelection(f);calculate.run();});
+        TextView hint=text(RecipeTools.CATEGORY_NOTES[0],16,MUTED,false);add(body,hint);
+        category.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(AdapterView<?> parent,View view,int cat,long id){int f=cat==0?1:0;setUnitChoices(from,RecipeTools.CATEGORY_UNITS[cat],f);setUnitChoices(to,RecipeTools.CATEGORY_UNITS[cat],f+1);hint.setText(RecipeTools.CATEGORY_NOTES[cat]);calculate.run();}
+            public void onNothingSelected(AdapterView<?> parent){}
+        });
+        android.widget.AdapterView.OnItemSelectedListener changed=new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> parent,View view,int pos,long id){calculate.run();}public void onNothingSelected(AdapterView<?> parent){}};
+        from.setOnItemSelectedListener(changed);to.setOnItemSelectedListener(changed);
+        amount.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){calculate.run();}public void afterTextChanged(Editable e){}});
+        calculate.run();
     }
     void fontSettings(){
         add(body,text("Velikost písma",21,GREEN,true));gap(body,6);
         for(int k=0;k<FONT_LABELS.length;k++){final int choice=k;TextView v=text((fontSize==k?"✓  ":"○  ")+FONT_LABELS[k],18+k*3,INK,true);v.setBackground(bg(fontSize==k?SOFT:WHITE,8));v.setPadding(dp(12),dp(12),dp(12),dp(12));v.setOnClickListener(w->{fontSize=choice;getPreferences(0).edit().putInt("fontSize",choice).apply();settings();});add(body,v);gap(body,6);}
         gap(body,10);
     }
-    void settings(){editMode=false;screen("Nastavení",true);paletteSettings();fontSettings();section("Zálohování","Záloha zahrnuje recepty i fotografie. Uložte ji mimo telefon pro případ ztráty zařízení.");button(body,"Vytvořit ZIP zálohu",GREEN,()->createDoc(BACKUP,"application/zip","Carbolova-kucharka-zaloha.zip"));button(body,"Obnovit ze ZIP zálohy",BROWN,()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,RESTORE);});button(body,"Export celé kuchařky do PDF",GREEN,()->{ArrayList<JSONObject>a=new ArrayList<>();for(int i=0;i<recipes.length();i++)a.add(recipes.optJSONObject(i));exportPdf(a);});section("Aktualizace","Verze "+version());button(body,"Zkontrolovat aktualizace",GREEN,()->checkUpdate(true));button(body,"GitHub – vydané verze",BROWN,()->open(REPO+"/releases"));add(body,text("Carbolova kuchařka · Vánoce 2026",15,GREEN,true));}
+    void settings(){aboutOpen=false;editMode=false;screen("Nastavení",true);paletteSettings();fontSettings();section("Zálohování","Záloha zahrnuje recepty i fotografie. Uložte ji mimo telefon pro případ ztráty zařízení.");button(body,"Vytvořit ZIP zálohu",GREEN,()->createDoc(BACKUP,"application/zip","Carbolova-kucharka-zaloha.zip"));button(body,"Obnovit ze ZIP zálohy",BROWN,()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,RESTORE);});button(body,"Export celé kuchařky do PDF",GREEN,()->{ArrayList<JSONObject>a=new ArrayList<>();for(int i=0;i<recipes.length();i++)a.add(recipes.optJSONObject(i));exportPdf(a);});section("Aktualizace","Verze "+version());button(body,"Zkontrolovat aktualizace",GREEN,()->checkUpdate(true));button(body,"GitHub – vydané verze",BROWN,()->open(REPO+"/releases"));button(body,"O aplikaci",GREEN,this::aboutScreen);add(body,text("Carbolova kuchařka · Vánoce 2026",15,GREEN,true));}
+    void aboutScreen(){
+        editMode=false;aboutOpen=true;screen("O aplikaci",true);
+        add(body,text("Carbolova kuchařka",25,GREEN,true));add(body,text("Verze "+version()+" · Vánoce 2026",16,MUTED,false));gap(body,12);
+        section("Pro našeho dědečka","Rodinné recepty, kuchařské nápady a vzpomínky na jednom místě.");
+        section("Recepty","• Vytváření, úprava, kopírování a mazání receptů.\n• Ingredience, postup, porce, doba přípravy, poznámky a zdroj.\n• Kategorie s možností přidat vlastní.\n• Fotografie jídla i původního receptu.");
+        section("Snadné zadávání","• Fotografování nebo načtení receptu z galerie.\n• Rozpoznání textu z fotografie a rozdělení na ingredience a postup.\n• Import z webu a vložení zkopírovaného textu.\n• Diktování ingrediencí a postupu v češtině (podle dostupnosti hlasové služby telefonu).");
+        section("Organizace","• Vyhledávání podle názvu či surovin bez ohledu na diakritiku.\n• Filtrování kategorií a oblíbených receptů.\n• Hodnocení 1–5 hvězdičkami a řazení.\n• Náhodný výběr receptu a historie vaření.");
+        section("Pomoc při vaření","• Přepočet ingrediencí podle počtu porcí.\n• Režim vaření s odškrtáváním ingrediencí, velkým písmem a zapnutou obrazovkou.\n• Kuchyňská minutka.\n• Nákupní seznam z receptu i s vlastními položkami.\n• Převod hmotnosti, objemu, teploty, času a délky.");
+        section("Vzhled, export a záloha","• Tři barevné motivy a tři velikosti písma.\n• PDF jednotlivých receptů i celé kuchařky s fotografiemi a logem.\n• ZIP záloha receptů, fotografií a nákupního seznamu a možnost obnovy.\n• Kontrola a nabídka aktualizací z GitHubu.");
+        button(body,"Zpět do nastavení",GREEN,this::settings);
+    }
     void createDoc(int code,String mime,String name){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType(mime);i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,name);startActivityForResult(i,code);}
     static String read(InputStream is,int max)throws IOException{ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[8192];int n;while((n=is.read(buf))!=-1){if(out.size()+n>max)throw new IOException("Too large");out.write(buf,0,n);}return out.toString("UTF-8");}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(result!=RESULT_OK)return;Uri u=data==null?null:data.getData();try{if(request==PHOTO&&u!=null&&editMode)receiveImage(u);else if(request==CAMERA&&cameraFile!=null&&editMode)receiveImage(Uri.fromFile(cameraFile));else if(request==BACKUP&&u!=null){try(ZipOutputStream z=new ZipOutputStream(getContentResolver().openOutputStream(u))){z.putNextEntry(new ZipEntry("recipes.json"));z.write(recipes.toString().getBytes(StandardCharsets.UTF_8));z.closeEntry();z.putNextEntry(new ZipEntry("shopping.json"));z.write(shopping.toString().getBytes(StandardCharsets.UTF_8));z.closeEntry();}toast("Záloha vytvořena.");}else if(request==RESTORE&&u!=null){JSONArray dataSet=null,shoppingSet=null;try(ZipInputStream z=new ZipInputStream(getContentResolver().openInputStream(u))){ZipEntry entry;while((entry=z.getNextEntry())!=null){if(entry.getName().equals("recipes.json")){dataSet=new JSONArray(read(z,80*1024*1024));}else if(entry.getName().equals("shopping.json")){shoppingSet=new JSONArray(read(z,2*1024*1024));}}}if(dataSet==null)throw new IOException();for(int j=0;j<dataSet.length();j++){JSONObject r=dataSet.optJSONObject(j);if(r==null||r.optString("id").isEmpty()||r.optString("title").isEmpty())throw new IOException();}final JSONArray restored=dataSet;final JSONArray restoredShopping=shoppingSet;new AlertDialog.Builder(this).setTitle("Obnovit "+restored.length()+" receptů?").setMessage("Stávající recepty budou nahrazeny obsahem zálohy.").setPositiveButton("Nahradit",(d,w)->{if(save(restored)){if(restoredShopping!=null){shopping=restoredShopping;saveShopping();}toast("Obnoveno.");home();}}).setNegativeButton("Zrušit",null).show();}else if(request==VOICE&&data!=null&&editMode){ArrayList<String> spoken=data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);if(spoken!=null&&!spoken.isEmpty()){String phrase=spoken.get(0);append(voiceTarget==1?ingredients:steps,phrase);toast("Text vložen – zkontrolujte jej.");}}
@@ -350,10 +469,10 @@ public class MainActivity extends Activity {
             doc.writeTo(out);
         }finally{doc.close();}
     }
-    String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.0.2";}}
+    String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.0.3";}}
     int compare(String a,String b){String[] aa=a.replaceFirst("^v","").split("\\."),bb=b.replaceFirst("^v","").split("\\.");for(int i=0;i<Math.max(aa.length,bb.length);i++){int x=i<aa.length?Integer.parseInt(aa[i]):0,y=i<bb.length?Integer.parseInt(bb[i]):0;if(x!=y)return Integer.compare(x,y);}return 0;}
     void checkUpdate(boolean explicit){if(updateChecking)return;updateChecking=true;new Thread(()->{try{HttpURLConnection conn=(HttpURLConnection)new URL(API).openConnection();conn.setConnectTimeout(6000);conn.setReadTimeout(6000);conn.setRequestProperty("Accept","application/vnd.github+json");JSONObject data;try(InputStream in=conn.getInputStream()){data=new JSONObject(read(in,1024*1024));}finally{conn.disconnect();}String tag=data.optString("tag_name");String link="";JSONArray assets=data.optJSONArray("assets");if(assets!=null)for(int i=0;i<assets.length();i++){JSONObject a=assets.optJSONObject(i);if(a!=null&&a.optString("name").equals("Carbolova-kucharka.apk"))link=a.optString("browser_download_url");}final String download=link;boolean newer=compare(tag,version())>0;runOnUiThread(()->{updateChecking=false;if(isFinishing())return;if(newer&&download.startsWith(REPO+"/releases/download/"))new AlertDialog.Builder(this).setTitle("Nová verze "+tag).setMessage("Je dostupná aktualizace. Stažené APK nainstalujte jako aktualizaci. Vaše recepty zůstanou v aplikaci.").setPositiveButton("Stáhnout APK",(d,w)->open(download)).setNegativeButton("Později",null).show();else if(explicit)toast(newer?"Nová verze zatím nemá APK.":"Máte aktuální verzi.");});}catch(Exception e){runOnUiThread(()->{updateChecking=false;if(explicit)toast("Aktualizaci se nepodařilo ověřit.");});}}).start();}
     void open(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){toast("Odkaz se nepodařilo otevřít.");}}
     void confirmLeave(){new AlertDialog.Builder(this).setTitle("Opustit úpravy?").setMessage("Neuložené změny budou ztraceny.").setPositiveButton("Opustit",(d,w)->home()).setNegativeButton("Pokračovat",null).show();}
-    @Override public void onBackPressed(){if(editMode)confirmLeave();else home();}
+    @Override public void onBackPressed(){if(aboutOpen)settings();else if(editMode)confirmLeave();else home();}
 }

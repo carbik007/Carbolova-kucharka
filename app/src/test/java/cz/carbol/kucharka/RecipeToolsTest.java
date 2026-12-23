@@ -13,4 +13,18 @@ public class RecipeToolsTest {
         assertEquals(2.5,RecipeTools.convert(250,3,4),0.00001);
     }
     @Test(expected=IllegalArgumentException.class) public void rejectsMassToVolume(){RecipeTools.convert(1,2,5);}
+
+    @Test public void convertsCategorizedUnits(){
+        assertEquals(0.45359237,RecipeTools.convertCategory(1,0,5,3),0.0000001);
+        assertEquals(15,RecipeTools.convertCategory(1,1,5,0),0.000001);
+        assertEquals(250,RecipeTools.convertCategory(1,1,6,0),0.000001);
+        assertEquals(356,RecipeTools.convertCategory(180,2,0,1),0.000001);
+        assertEquals(-40,RecipeTools.convertCategory(-40,2,1,0),0.000001);
+        assertEquals(273.15,RecipeTools.convertCategory(0,2,0,2),0.000001);
+        assertEquals(90,RecipeTools.convertCategory(1.5,3,2,1),0.000001);
+        assertEquals(2.54,RecipeTools.convertCategory(1,4,3,1),0.000001);
+        assertEquals("0,000001",RecipeTools.formatConversion(RecipeTools.convertCategory(1,0,0,3)));
+    }
+    @Test(expected=IllegalArgumentException.class) public void rejectsImpossibleTemperature(){RecipeTools.convertCategory(-300,2,0,1);}
+    @Test(expected=IllegalArgumentException.class) public void rejectsNegativeMass(){RecipeTools.convertCategory(-1,0,0,1);}
 }

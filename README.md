@@ -16,3 +16,8 @@ Gradle 8.9, JDK 17, Android SDK 35. Do GitHub Actions Secrets uložte KEYSTORE_B
 - Dočasný přepočet počtu porcí pro množství na začátku řádku, kalkulačka hmotnostních a objemových jednotek.
 - Hodnocení, historie vaření, duplikování receptů, řazení, nastavitelná velikost písma, nákupní seznam s odškrtáváním a zálohou.
 - Fotografie v PDF, titulní stránka při exportu více receptů.
+
+## 1.0.3
+- Vlastní dialog diktování s oprávněním k mikrofonu, průběžným textem, úpravou a potvrzením; standardní hlasová služba Androidu bez vynucení offline režimu. Volitelné rozpoznávání na zařízení, je-li dostupné; při chybě lze použít mikrofon klávesnice.
+- Nastavení: O aplikaci s přehledem funkcí a verzí.
+- Převodník podle kategorií (hmotnost, objem včetně odměrek, teplota, čas, délka), živý výsledek a prohození jednotek. Hmotnost a objem se navzájem nepřevádějí bez znalosti hustoty.

@@ -44,6 +44,45 @@ public final class RecipeTools {
         }
         return String.join("\n",parts);
     }
+    public static final String[] UNIT_CATEGORIES={"Hmotnost (váha)","Objem","Teplota","Čas","Délka"};
+    public static final String[][] CATEGORY_UNITS={
+        {"mg","g","dkg","kg","oz (unce)","lb (libra)"},
+        {"ml","cl","dl","l","čajová lžička (5 ml)","polévková lžíce (15 ml)","hrnek (250 ml)","US cup (236,588 ml)","fl oz (US)"},
+        {"°C","°F","K"},
+        {"s","min","h","den"},
+        {"mm","cm","m","in (palec)"}
+    };
+    public static final String[] CATEGORY_NOTES={
+        "Hmotnost a objem nelze obecně zaměňovat – záleží na hustotě suroviny.",
+        "Lžičky, lžíce a hrnky jsou odměrky s uvedeným objemem. Domácí nádobí se může lišit.",
+        "Převod teploty trouby mezi stupni Celsia, Fahrenheita a kelviny.",
+        "Převod doby přípravy a vaření.",
+        "Například rozměry pečicích forem."
+    };
+    private static final double[][] CATEGORY_FACTORS={
+        {.001,1,10,1000,28.349523125,453.59237},
+        {1,10,100,1000,5,15,250,236.5882365,29.5735295625},
+        {1,1,1},
+        {1,60,3600,86400},
+        {1,10,1000,25.4}
+    };
+    public static double convertCategory(double amount,int category,int from,int to){
+        if(category<0||category>=CATEGORY_UNITS.length||from<0||to<0||from>=CATEGORY_UNITS[category].length||to>=CATEGORY_UNITS[category].length||!Double.isFinite(amount))throw new IllegalArgumentException();
+        if(category==2){
+            double c=from==0?amount:from==1?(amount-32)*5/9:amount-273.15;
+            if(c< -273.150000001)throw new IllegalArgumentException("Teplota pod absolutní nulou");
+            return to==0?c:to==1?c*9/5+32:Math.max(0,c+273.15);
+        }
+        if(amount<0)throw new IllegalArgumentException();
+        double result=amount*CATEGORY_FACTORS[category][from]/CATEGORY_FACTORS[category][to];
+        if(!Double.isFinite(result))throw new IllegalArgumentException();
+        return result;
+    }
+    public static String formatConversion(double n){
+        if(!Double.isFinite(n))throw new IllegalArgumentException();
+        return BigDecimal.valueOf(n).round(new java.math.MathContext(10,RoundingMode.HALF_UP)).stripTrailingZeros().toPlainString().replace('.',',');
+    }
+    // Preserve the original conversion API for existing callers and tests.
     public static final String[] UNITS={"g","dkg","kg","ml","dl","l"};
     private static final double[] FACTORS={1,10,1000,1,100,1000};
     public static double convert(double amount,int from,int to){
