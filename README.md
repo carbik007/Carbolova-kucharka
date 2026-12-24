@@ -45,3 +45,8 @@ Gradle 8.9, JDK 17, Android SDK 35. Do GitHub Actions Secrets uložte KEYSTORE_B
 ## 1.0.8
 - Celoplošné zobrazení originálu receptu, zvětšení do 6× dvěma prsty, dvojitým klepnutím nebo tlačítky, posun a návrat na celou fotografii. Nové originály mají rozlišení až 3200 px na delší straně.
 - Přepis bez API: uživatel může sdílet nebo uložit fotografii, přepsat ji v Google Lens či ChatGPT, zkopírovat výsledek a vložit jej do formuláře. Externí službu vybírá a používá uživatel; aplikace nic automaticky neodesílá. Stávající offline OCR zůstává.
+
+## 1.0.9
+- Hodnocení jedním klepnutím na jednu z pěti vodorovných hvězdiček, možnost zrušit hodnocení.
+- Při méně než třech vlastních receptech s alespoň 50% shodou surovin se nabídne vyhledávání veřejně indexovaných receptů z Apetitu přes prohlížeč a přímý odkaz na jeho pokročilé vyhledávání. Žádné automatické stahování obsahu; výsledky závisí na webu a vyhledávači.
+- Tři volby zvuku pro každou minutku (systémový budík, oznámení, vyzvánění), ukázka zvuku a zapamatování poslední volby. Zvuky se řídí nastavením Androidu a povolenými oznámeními. Opraven konflikt čísel požadavků pro foto a oznámení.

@@ -12,6 +12,19 @@ import java.util.UUID;
 
 final class KitchenTimers {
     static final String CHANNEL="kitchen_timers", PREF="kitchen_timers";
+    static final String[] SOUND_NAMES={"Budík telefonu","Oznámení telefonu","Vyzvánění telefonu"};
+    static int soundIndex(int index){return index>=0&&index<SOUND_NAMES.length?index:0;}
+    static int defaultSound(Context c){return soundIndex(c.getSharedPreferences(PREF,0).getInt("defaultSound",0));}
+    static void setDefaultSound(Context c,int index){c.getSharedPreferences(PREF,0).edit().putInt("defaultSound",soundIndex(index)).apply();}
+    static Uri soundUri(int index){
+        switch(soundIndex(index)){
+            case 1:return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            case 2:return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            default:return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+        }
+    }
+    static String channelId(int index){return soundIndex(index)==0?CHANNEL:CHANNEL+"_sound_"+soundIndex(index);}
+
     static JSONArray read(Context c){
         try{return new JSONArray(c.getSharedPreferences(PREF,0).getString("items","[]"));}catch(Exception e){return new JSONArray();}
     }
@@ -29,9 +42,9 @@ final class KitchenTimers {
         try{if(exact(c))manager(c).setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,deadline,p);else manager(c).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,deadline,p);}
         catch(SecurityException e){manager(c).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,deadline,p);}
     }
-    static String add(Context c,String name,long length){
+    static String add(Context c,String name,long length,int sound){
         JSONArray a=read(c);JSONObject t=new JSONObject();String id=UUID.randomUUID().toString();
-        try{t.put("id",id);t.put("name",name);t.put("duration",length);t.put("deadline",System.currentTimeMillis()+length);t.put("state","running");a.put(t);save(c,a);schedule(c,t);}catch(JSONException e){throw new IllegalStateException(e);}
+        try{t.put("id",id);t.put("name",name);t.put("duration",length);t.put("deadline",System.currentTimeMillis()+length);t.put("state","running");t.put("sound",soundIndex(sound));a.put(t);save(c,a);schedule(c,t);}catch(JSONException e){throw new IllegalStateException(e);}
         return id;
     }
     static void pause(Context c,String id){
@@ -52,22 +65,25 @@ final class KitchenTimers {
     static boolean finish(Context c,String id){
         JSONArray a=read(c);JSONObject t=find(a,id);
         if(t==null||!"running".equals(t.optString("state"))||t.optLong("deadline")>System.currentTimeMillis())return false;
-        try{t.put("state","done");save(c,a);manager(c).cancel(pending(c,id));notifyDone(c,id,t.optString("name"));return true;}catch(JSONException e){return false;}
+        try{t.put("state","done");save(c,a);manager(c).cancel(pending(c,id));notifyDone(c,id,t.optString("name"),soundIndex(t.optInt("sound",0)));return true;}catch(JSONException e){return false;}
     }
     static void channel(Context c){
         NotificationManager nm=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);
-        NotificationChannel ch=new NotificationChannel(CHANNEL,"Kuchyňské minutky",NotificationManager.IMPORTANCE_HIGH);
-        ch.setDescription("Upozornění na dokončení kuchyňských časovačů");
-        ch.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build());
-        ch.enableVibration(true);nm.createNotificationChannel(ch);
+        for(int i=0;i<SOUND_NAMES.length;i++){
+            // Separate stable channels: Android does not permit changing a channel's sound after creation.
+            NotificationChannel ch=new NotificationChannel(channelId(i),"Minutky – "+SOUND_NAMES[i],NotificationManager.IMPORTANCE_HIGH);
+            ch.setDescription("Upozornění na dokončení kuchyňských časovačů");
+            ch.setSound(soundUri(i),new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build());
+            ch.enableVibration(true);nm.createNotificationChannel(ch);
+        }
     }
     static boolean notifications(Context c){return ((NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE)).areNotificationsEnabled()&&(Build.VERSION.SDK_INT<33||c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED);}
-    static void notifyDone(Context c,String id,String name){
+    static void notifyDone(Context c,String id,String name,int sound){
         if(!notifications(c))return;
         channel(c);
         Intent open=new Intent(c,MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("openTimers",true);
         PendingIntent tap=PendingIntent.getActivity(c,id.hashCode(),open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        Notification n=new Notification.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("Minutka vypršela").setContentText(name).setCategory(Notification.CATEGORY_ALARM).setAutoCancel(true).setContentIntent(tap).build();
+        Notification n=new Notification.Builder(c,channelId(sound)).setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("Minutka vypršela").setContentText(name).setCategory(Notification.CATEGORY_ALARM).setAutoCancel(true).setContentIntent(tap).build();
         ((NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE)).notify(id,1,n);
     }
 }

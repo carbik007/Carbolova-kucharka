@@ -515,7 +515,7 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
         super.onRequestPermissionsResult(request,permissions,results);
         if(request==MIC_PERMISSION&&editMode)showVoiceDialog(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED);
-        if(request==108&&timerPage)timersScreen(timerReturn);
+        if(request==109&&timerPage)timersScreen(timerReturn);
     }
     Intent speechIntent(){
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -655,8 +655,8 @@ public class MainActivity extends Activity {
     @Override protected void onStart(){super.onStart();timerForeground=true;timerHandler.removeCallbacks(timerTick);timerHandler.post(timerTick);}
     @Override protected void onResume(){super.onResume();JSONArray a=KitchenTimers.read(this);for(int i=0;i<a.length();i++){JSONObject t=a.optJSONObject(i);if(t!=null&&"running".equals(t.optString("state")))KitchenTimers.schedule(this,t);}if(timerPage)timersScreen(timerReturn);}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);if(i.getBooleanExtra("openTimers",false)){i.removeExtra("openTimers");if(introShowing){introShowing=false;introHandler.removeCallbacks(finishIntroTask);if(introAnimation!=null){introAnimation.cancel();introAnimation=null;}}if(editMode)toast("Minutka vypršela. Uložte recept a otevřete minutky.");else timersScreen(null);}}
-    @Override protected void onStop(){timerForeground=false;timerHandler.removeCallbacks(timerTick);stopReading();stopVoice();if(voiceIndicator!=null)voiceIndicator.show(VOICE_IDLE,"Nahrávání bylo přerušeno. Můžete pokračovat.");super.onStop();}
-    @Override protected void onDestroy(){introHandler.removeCallbacks(finishIntroTask);if(introAnimation!=null)introAnimation.cancel();timerHandler.removeCallbacksAndMessages(null);stopReading();if(tts!=null){tts.shutdown();tts=null;}stopVoice();if(voiceIndicator!=null)voiceIndicator.close();super.onDestroy();}
+    @Override protected void onStop(){timerForeground=false;timerHandler.removeCallbacks(timerTick);stopTimerPreview();stopReading();stopVoice();if(voiceIndicator!=null)voiceIndicator.show(VOICE_IDLE,"Nahrávání bylo přerušeno. Můžete pokračovat.");super.onStop();}
+    @Override protected void onDestroy(){introHandler.removeCallbacks(finishIntroTask);if(introAnimation!=null)introAnimation.cancel();timerHandler.removeCallbacksAndMessages(null);stopTimerPreview();stopReading();if(tts!=null){tts.shutdown();tts=null;}stopVoice();if(voiceIndicator!=null)voiceIndicator.close();super.onDestroy();}
     int originalPortions(JSONObject x){try{return Math.max(0,Integer.parseInt(x.optString("portions")));}catch(Exception e){return 0;}}
     String displayIngredients(JSONObject x){int base=originalPortions(x);if(base>0&&scaledPortions>0&&x.optString("id").equals(scaledId))return RecipeTools.scale(x.optString("ingredients"),(double)scaledPortions/base);return x.optString("ingredients");}
     JSONObject displayRecipe(JSONObject x){try{JSONObject copy=new JSONObject(x.toString());if(scaledPortions>0&&x.optString("id").equals(scaledId)){copy.put("portions",scaledPortions);copy.put("ingredients",displayIngredients(x));}return copy;}catch(Exception e){return x;}}
@@ -668,8 +668,23 @@ public class MainActivity extends Activity {
     }
     String dateLabel(long ms){return new java.text.SimpleDateFormat("d. M. yyyy",new Locale("cs","CZ")).format(new Date(ms));}
     void ratingDialog(JSONObject x){
-        String[] scores={"Bez hodnocení","★","★★","★★★","★★★★","★★★★★"};
-        new AlertDialog.Builder(this).setTitle("Hodnocení receptu").setSingleChoiceItems(scores,Math.min(5,Math.max(0,x.optInt("rating"))),(d,w)->{try{x.put("rating",w);if(save(recipes)){d.dismiss();detail(x);}}catch(Exception e){toast("Hodnocení se nepodařilo uložit.");}}).setNegativeButton("Zrušit",null).show();
+        LinearLayout p=dialogPanel();int rating=Math.min(5,Math.max(0,x.optInt("rating")));
+        add(p,text(rating==0?"Dotkněte se hvězdičky pro hodnocení.":"Aktuální hodnocení: "+rating+" / 5",17,INK,false));gap(p,12);
+        AlertDialog d=panelDialog("Hodnocení receptu",p);
+        LinearLayout stars=row();stars.setGravity(Gravity.CENTER);
+        for(int i=1;i<=5;i++){
+            final int score=i;Button star=new Button(this);star.setText(i<=rating?"★":"☆");star.setTypeface(null,Typeface.BOLD);star.setTextSize(34);star.setTextColor(i<=rating?0xffab6b12:GREEN);star.setPadding(0,0,0,0);star.setMinWidth(0);star.setMinimumWidth(0);star.setMinHeight(dp(56));star.setBackground(bg(SOFT,8));star.setContentDescription(i+" z 5 hvězdiček");
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(60),1);lp.setMargins(dp(2),dp(2),dp(2),dp(2));stars.addView(star,lp);
+            star.setOnClickListener(v->setRating(x,score,d));
+        }
+        add(p,stars);gap(p,14);
+        if(rating>0)leaveAction(p,"ZRUŠIT HODNOCENÍ",BROWN,()->setRating(x,0,d));
+        leaveAction(p,"ZAVŘÍT",MUTED,d::dismiss);d.show();
+    }
+    void setRating(JSONObject x,int score,AlertDialog d){
+        int previous=x.optInt("rating",0);
+        try{x.put("rating",score);if(save(recipes)){d.dismiss();detail(x);toast(score==0?"Hodnocení zrušeno.":"Hodnocení uloženo: "+score+" / 5");}else x.put("rating",previous);}
+        catch(Exception e){toast("Hodnocení se nepodařilo uložit.");}
     }
     void markCooked(JSONObject x){
         try{long now=System.currentTimeMillis();JSONArray h=x.optJSONArray("cookHistory");if(h==null)h=new JSONArray();h.put(now);x.put("cookHistory",h);x.put("lastCooked",now);if(save(recipes)){toast("Zapsáno do historie vaření.");detail(x);}}catch(Exception e){toast("Zápis se nezdařil.");}
@@ -724,12 +739,35 @@ public class MainActivity extends Activity {
             for(int i=0;i<recipes.length();i++){JSONObject x=recipes.optJSONObject(i);if(x==null)continue;PantryMatch.Result r=PantryMatch.compare(x.optString("ingredients"),value);if(!r.have.isEmpty()){found.add(x);matches.put(x,r);}}
             found.sort((a,b)->{int cmp=Double.compare(matches.get(b).ratio(),matches.get(a).ratio());return cmp!=0?cmp:Integer.compare(matches.get(b).have.size(),matches.get(a).have.size());});
             if(found.isEmpty())add(results,text("Žádný uložený recept nemá shodu.",18,INK,false));
+            int suitable=0;for(JSONObject x:found)if(matches.get(x).ratio()>=0.5)suitable++;
+            if(suitable<3)apetitSuggestion(results,value);
             for(JSONObject x:found){PantryMatch.Result r=matches.get(x);LinearLayout card=column();card.setPadding(dp(12),dp(12),dp(12),dp(12));card.setBackground(bg(WHITE,9));
                 add(card,text(x.optString("title"),21,INK,true));add(card,text("Shoda: "+r.have.size()+" z "+r.count()+" řádků ("+Math.round(r.ratio()*100)+" %)",17,GREEN,true));
                 if(!r.missing.isEmpty())add(card,text("Neodpovídá: "+String.join(", ",r.missing),15,MUTED,false));else add(card,text("Všechny řádky mají shodu – ověřte množství.",15,GREEN,false));
                 button(card,"Otevřít recept",GREEN,()->detail(x));add(results,card);gap(results,8);}
         };
         button(body,"Najít recepty",GREEN,search);button(body,"Vymazat suroviny",MUTED,()->{stock.setText("");search.run();});add(body,results);if(!stock.getText().toString().trim().isEmpty())search.run();
+    }
+    void apetitSuggestion(LinearLayout results,String inventory){
+        LinearLayout p=column();p.setPadding(dp(12),dp(12),dp(12),dp(8));p.setBackground(bg(SOFT,10));
+        add(p,text("Inspirace z Apetit Online",20,GREEN,true));gap(p,6);
+        add(p,text("Málo vhodných vlastních receptů. Vyhledejte recepty podle zadaných surovin na Apetitu. Výsledky se otevřou v prohlížeči a mohou potřebovat další suroviny.",16,INK,false));gap(p,8);
+        button(p,"Vyhledat všechny suroviny na Apetitu",GREEN,()->open(ApetitSearch.url(inventory)));
+        // A broad secondary query is useful when requiring all ingredients yields few results.
+        String first=ApetitSearch.first(inventory);
+        if(!first.isEmpty()&&!first.equals(inventory.trim()))button(p,"Hledat jen: "+first,BROWN,()->open(ApetitSearch.url(first)));
+        button(p,"Pokročilé vyhledávání na Apetit Online",MUTED,()->open("https://www.apetitonline.cz/vyhledavani"));
+        add(results,p);gap(results,12);
+    }
+    android.media.Ringtone timerPreview;
+    final Runnable stopTimerPreviewTask=this::stopTimerPreview;
+    void stopTimerPreview(){
+        timerHandler.removeCallbacks(stopTimerPreviewTask);if(timerPreview!=null){try{timerPreview.stop();}catch(Exception ignored){}timerPreview=null;}
+    }
+    void previewTimerSound(int index){
+        stopTimerPreview();
+        try{timerPreview=android.media.RingtoneManager.getRingtone(this,KitchenTimers.soundUri(index));if(timerPreview==null){toast("Zvuk není v telefonu dostupný.");return;}timerPreview.setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM).build());timerPreview.setLooping(false);timerPreview.play();timerHandler.postDelayed(stopTimerPreviewTask,4000);}
+        catch(Exception e){toast("Zvuk není možné přehrát.");}
     }
     void timersScreen(Runnable back){
         editMode=false;screen("Kuchyňské minutky",true);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -742,7 +780,7 @@ public class MainActivity extends Activity {
         if(back!=null)button(body,"Zpět k vaření",GREEN,back);
     }
     void notificationSettings(){
-        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED&&!getPreferences(0).getBoolean("askedTimerNotifications",false)){getPreferences(0).edit().putBoolean("askedTimerNotifications",true).apply();requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},108);return;}
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED&&!getPreferences(0).getBoolean("askedTimerNotifications",false)){getPreferences(0).edit().putBoolean("askedTimerNotifications",true).apply();requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},109);return;}
         try{startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));}catch(Exception e){toast("Upozornění povolte v nastavení telefonu.");}
     }
     void timerDialog(){
@@ -750,8 +788,14 @@ public class MainActivity extends Activity {
         add(p,text("Minuty",16,GREEN,true));EditText minutes=new EditText(this);minutes.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);minutes.setText("10");add(p,minutes);gap(p,8);
         add(p,text("Sekundy (0–59)",16,GREEN,true));EditText seconds=new EditText(this);seconds.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);seconds.setText("0");add(p,seconds);gap(p,8);
         LinearLayout quick=row();for(int n:new int[]{5,10,15,30})small(quick,n+" min",()->{minutes.setText(String.valueOf(n));seconds.setText("0");});add(p,quick);gap(p,12);
-        AlertDialog d=panelDialog("Nastavit minutku",p);
-        leaveAction(p,"SPUSTIT MINUTKU",GREEN,()->{try{long m=Long.parseLong(minutes.getText().toString()),sec=Long.parseLong(seconds.getText().toString());if(m<0||m>1440||sec<0||sec>59||m*60+sec<1||m*60+sec>86400)throw new IllegalArgumentException();String label=name.getText().toString().trim();if(label.isEmpty())label="Minutka";KitchenTimers.add(this,label,(m*60+sec)*1000);d.dismiss();renderTimers();if(!KitchenTimers.notifications(this))toast("Mimo aplikaci nemusí minutka upozornit, dokud nepovolíte oznámení.");}catch(Exception e){minutes.setError("Zadejte platnou dobu od 1 s do 24 h.");}});
+        add(p,text("Zvuk při dokončení",16,GREEN,true));gap(p,5);
+        RadioGroup sounds=new RadioGroup(this);sounds.setOrientation(RadioGroup.VERTICAL);
+        for(int i=0;i<KitchenTimers.SOUND_NAMES.length;i++){RadioButton choice=new RadioButton(this);choice.setId(1000+i);choice.setText(KitchenTimers.SOUND_NAMES[i]);choice.setTextSize(sp(17));choice.setTextColor(INK);choice.setMinHeight(dp(48));sounds.addView(choice);}
+        sounds.check(1000+KitchenTimers.defaultSound(this));add(p,sounds);
+        button(p,"▶ Přehrát ukázku",BROWN,()->previewTimerSound(KitchenTimers.soundIndex(sounds.getCheckedRadioButtonId()-1000)));gap(p,6);
+        add(p,text("Zvuky vycházejí z nastavení telefonu; hlasitost a oznámení se řídí Androidem.",14,MUTED,false));gap(p,8);
+        AlertDialog d=panelDialog("Nastavit minutku",p);d.setOnDismissListener(dialog->stopTimerPreview());
+        leaveAction(p,"SPUSTIT MINUTKU",GREEN,()->{try{long m=Long.parseLong(minutes.getText().toString()),sec=Long.parseLong(seconds.getText().toString());if(m<0||m>1440||sec<0||sec>59||m*60+sec<1||m*60+sec>86400)throw new IllegalArgumentException();String label=name.getText().toString().trim();if(label.isEmpty())label="Minutka";int sound=KitchenTimers.soundIndex(sounds.getCheckedRadioButtonId()-1000);KitchenTimers.add(this,label,(m*60+sec)*1000,sound);KitchenTimers.setDefaultSound(this,sound);d.dismiss();renderTimers();if(!KitchenTimers.notifications(this))toast("Mimo aplikaci nemusí minutka upozornit, dokud nepovolíte oznámení.");}catch(Exception e){minutes.setError("Zadejte platnou dobu od 1 s do 24 h.");}});
         leaveAction(p,"ZRUŠIT",MUTED,d::dismiss);d.show();
     }
     String timerTime(long millis){long s=(Math.max(0,millis)+999)/1000;return s>=3600?String.format(Locale.ROOT,"%d:%02d:%02d",s/3600,s/60%60,s%60):String.format(Locale.ROOT,"%02d:%02d",s/60,s%60);}
@@ -761,21 +805,21 @@ public class MainActivity extends Activity {
         for(int i=0;i<a.length();i++){JSONObject t=a.optJSONObject(i);if(t==null)continue;String id=t.optString("id"),state=t.optString("state");timerStates.put(id,state);
             LinearLayout card=column();card.setBackground(bg(WHITE,10));card.setPadding(dp(12),dp(12),dp(12),dp(12));add(card,text(t.optString("name"),22,INK,true));
             TextView clock=text(timerTime(KitchenTimers.remaining(t,System.currentTimeMillis())),38,"done".equals(state)?0xffb71c1c:GREEN,true);add(card,clock);timerClocks.put(id,clock);
-            add(card,text("done".equals(state)?"HOTOVO":"paused".equals(state)?"POZASTAVENO":"BĚŽÍ",16,"done".equals(state)?0xffb71c1c:MUTED,true));gap(card,8);
+            add(card,text("done".equals(state)?"HOTOVO":"paused".equals(state)?"POZASTAVENO":"BĚŽÍ",16,"done".equals(state)?0xffb71c1c:MUTED,true));add(card,text("Zvuk: "+KitchenTimers.SOUND_NAMES[KitchenTimers.soundIndex(t.optInt("sound",0))],14,MUTED,false));gap(card,8);
             LinearLayout actions=row();
             if("running".equals(state))small(actions,"Pozastavit",()->{KitchenTimers.pause(this,id);renderTimers();});
             else if("paused".equals(state))small(actions,"Pokračovat",()->{KitchenTimers.resume(this,id);renderTimers();});
             small(actions,"Odstranit",()->{KitchenTimers.remove(this,id);renderTimers();});add(card,actions);add(timerCards,card);gap(timerCards,10);}
     }
-    void announceTimer(String label){
+    void announceTimer(String label,int sound){
         toast("Minutka vypršela: "+label);
-        if(!KitchenTimers.notifications(this)){try{android.media.Ringtone r=android.media.RingtoneManager.getRingtone(this,android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION));if(r!=null){r.play();timerHandler.postDelayed(r::stop,3500);}}catch(Exception ignored){}}
+        if(!KitchenTimers.notifications(this))previewTimerSound(sound);
     }
     void tickTimers(){
         JSONArray a=KitchenTimers.read(this);boolean redraw=false;int count=0;HashSet<String> live=new HashSet<>();
         for(int i=0;i<a.length();i++){JSONObject t=a.optJSONObject(i);if(t==null)continue;String id=t.optString("id"),state=t.optString("state");count++;live.add(id);String previous=observedTimerStates.get(id);
-            if("running".equals(state)&&KitchenTimers.remaining(t,System.currentTimeMillis())==0){if(KitchenTimers.finish(this,id)){announceTimer(t.optString("name"));state="done";}redraw=true;}
-            else if("done".equals(state)&&"running".equals(previous))announceTimer(t.optString("name"));
+            if("running".equals(state)&&KitchenTimers.remaining(t,System.currentTimeMillis())==0){if(KitchenTimers.finish(this,id)){announceTimer(t.optString("name"),t.optInt("sound",0));state="done";}redraw=true;}
+            else if("done".equals(state)&&"running".equals(previous))announceTimer(t.optString("name"),t.optInt("sound",0));
             observedTimerStates.put(id,state);
             if(timerPage){if(!state.equals(timerStates.get(id)))redraw=true;TextView v=timerClocks.get(id);if(v!=null)v.setText(timerTime(KitchenTimers.remaining(t,System.currentTimeMillis())));}
         }
@@ -831,8 +875,8 @@ public class MainActivity extends Activity {
         section("Pro našeho dědečka","Rodinné recepty, kuchařské nápady a vzpomínky na jednom místě.");
         section("Recepty","• Vytváření, úprava, kopírování a mazání receptů.\n• Ingredience, postup, porce, doba přípravy, poznámky a zdroj.\n• Kategorie s možností přidat vlastní.\n• Fotografie jídla i původního receptu.\n• Zvětšení fotografie originálu dvěma prsty, dvojitým klepnutím nebo tlačítky.");
         section("Snadné zadávání","• Fotografování nebo načtení receptu z galerie.\n• Rozpoznání textu z fotografie a rozdělení na ingredience a postup.\n• Experimentální režim pro rukopis se zvýrazněním inkoustu a ruční kontrolou výsledku.\n• Ruční přepis přes Google Lens nebo ChatGPT: sdílení nebo uložení fotografie a vložení zkopírovaného textu.\n• Import z webu a vložení zkopírovaného textu.\n• Diktování ingrediencí a postupu v češtině (podle dostupnosti hlasové služby telefonu).");
-        section("Organizace","• Vyhledávání podle názvu či surovin bez ohledu na diakritiku.\n• Filtrování kategorií a oblíbených receptů.\n• Hodnocení 1–5 hvězdičkami a řazení.\n• Náhodný výběr receptu a historie vaření.");
-        section("Pomoc při vaření","• Přepočet ingrediencí podle počtu porcí.\n• Režim vaření s odškrtáváním ingrediencí, velkým písmem a zapnutou obrazovkou.\n• Volitelné nevypínání displeje v detailu receptu.\n• Více souběžných kuchyňských minutek s pojmenováním a upozorněním.\n• Předčítání receptu v češtině.\n• Co mám doma? Vyhledávání podle surovin.\n• Nákupní seznam z receptu i s vlastními položkami.\n• Převod hmotnosti, objemu, teploty, času a délky.");
+        section("Organizace","• Vyhledávání podle názvu či surovin bez ohledu na diakritiku.\n• Filtrování kategorií a oblíbených receptů.\n• Hodnocení kliknutím na 1–5 vodorovných hvězdiček a řazení.\n• Náhodný výběr receptu a historie vaření.");
+        section("Pomoc při vaření","• Přepočet ingrediencí podle počtu porcí.\n• Režim vaření s odškrtáváním ingrediencí, velkým písmem a zapnutou obrazovkou.\n• Volitelné nevypínání displeje v detailu receptu.\n• Více souběžných kuchyňských minutek s pojmenováním, výběrem ze tří systémových zvuků a upozorněním.\n• Předčítání receptu v češtině.\n• Co mám doma? Vyhledávání podle surovin a nabídka externího vyhledávání receptů na Apetitu.\n• Nákupní seznam z receptu i s vlastními položkami.\n• Převod hmotnosti, objemu, teploty, času a délky.");
         section("Vzhled, export a záloha","• Tři barevné motivy a tři velikosti písma.\n• Jednoduchý režim hlavní obrazovky.\n• Sdílení receptu jako text nebo PDF.\n• PDF jednotlivých receptů i celé kuchařky s fotografiemi a logem.\n• ZIP záloha receptů, fotografií a nákupního seznamu a možnost obnovy.\n• Kontrola a nabídka aktualizací z GitHubu.");
         button(body,"Zpět do nastavení",GREEN,this::settings);
     }
@@ -876,7 +920,7 @@ public class MainActivity extends Activity {
             doc.writeTo(out);
         }finally{doc.close();}
     }
-    String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.0.8";}}
+    String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.0.9";}}
     int compare(String a,String b){String[] aa=a.replaceFirst("^v","").split("\\."),bb=b.replaceFirst("^v","").split("\\.");for(int i=0;i<Math.max(aa.length,bb.length);i++){int x=i<aa.length?Integer.parseInt(aa[i]):0,y=i<bb.length?Integer.parseInt(bb[i]):0;if(x!=y)return Integer.compare(x,y);}return 0;}
     void checkUpdate(boolean explicit){if(updateChecking)return;updateChecking=true;new Thread(()->{try{HttpURLConnection conn=(HttpURLConnection)new URL(API).openConnection();conn.setConnectTimeout(6000);conn.setReadTimeout(6000);conn.setRequestProperty("Accept","application/vnd.github+json");JSONObject data;try(InputStream in=conn.getInputStream()){data=new JSONObject(read(in,1024*1024));}finally{conn.disconnect();}String tag=data.optString("tag_name");String link="";JSONArray assets=data.optJSONArray("assets");if(assets!=null)for(int i=0;i<assets.length();i++){JSONObject a=assets.optJSONObject(i);if(a!=null&&a.optString("name").equals("Carbolova-kucharka.apk"))link=a.optString("browser_download_url");}final String download=link;boolean newer=compare(tag,version())>0;runOnUiThread(()->{updateChecking=false;if(isFinishing())return;if(newer&&download.startsWith(REPO+"/releases/download/"))new AlertDialog.Builder(this).setTitle("Nová verze "+tag).setMessage("Je dostupná aktualizace. Stažené APK nainstalujte jako aktualizaci. Vaše recepty zůstanou v aplikaci.").setPositiveButton("Stáhnout APK",(d,w)->open(download)).setNegativeButton("Později",null).show();else if(explicit)toast(newer?"Nová verze zatím nemá APK.":"Máte aktuální verzi.");});}catch(Exception e){runOnUiThread(()->{updateChecking=false;if(explicit)toast("Aktualizaci se nepodařilo ověřit.");});}}).start();}
     void open(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){toast("Odkaz se nepodařilo otevřít.");}}
